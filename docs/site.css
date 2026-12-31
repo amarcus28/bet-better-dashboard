@@ -1,0 +1,518 @@
+/* The site's look. Results and Missed Bets both use it. */
+:root {
+  --bg: #f6f4ee;
+  --panel: #ffffff;
+  --panel-2: #f0ece4;
+  --line: #e2dcd0;
+  --line-strong: #cfc7b6;
+  --text: #1c221d;
+  --muted: #5c665e;
+  --pos: #2d7a3f;
+  --neg: #c44b38;
+  --accent: #9a7420;
+  /* The same gold one step deeper, for small text and behind it, where --accent is too light to read easily. */
+  --accent-deep: #856318;
+  --wash: rgba(154, 116, 32, 0.12);
+  color-scheme: light;
+  accent-color: var(--accent);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 20px;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+[hidden] { display: none !important; }
+
+button { font: inherit; color: inherit; cursor: pointer; }
+a { color: var(--accent-deep); }
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.wrap {
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.pos { color: var(--pos); }
+.neg { color: var(--neg); }
+.flat { color: var(--muted); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+table, .odds, .bet, .ev { font-variant-numeric: tabular-nums; }
+.sub { display: block; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 16px; }
+
+/* Top bar */
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  border-bottom: 1px solid var(--line);
+  background: rgba(246, 244, 238, 0.92);
+  backdrop-filter: blur(8px);
+}
+
+.bar .wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px 16px;
+  min-height: 56px;
+}
+
+.brand {
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.tabs { display: flex; gap: 2px; }
+
+.tabs a {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.tabs a:hover { background: var(--panel-2); }
+.tabs a[aria-current="page"] { background: var(--wash); color: var(--text); font-weight: 600; }
+
+.updated { margin-left: auto; color: var(--muted); font-size: 13px; white-space: nowrap; }
+
+/* Title and filters */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  padding: 28px 0 16px;
+}
+
+main > h1 { padding: 28px 0 16px; }
+h1 { font-size: 28px; font-weight: 700; line-height: 34px; letter-spacing: -0.02em; }
+
+.seg {
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  border-radius: 999px;
+  background: #e9e4d8;
+}
+
+.seg button {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.seg button[aria-pressed="true"] {
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(28, 34, 29, 0.08);
+}
+
+.seg .n { margin-left: 6px; color: var(--muted); font-weight: 500; }
+
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 20px; }
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.field.on { border-color: var(--accent); }
+.field:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.field svg { flex: none; }
+
+.field input, .field select {
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+}
+
+.field input::placeholder { color: var(--muted); font-weight: 400; opacity: 1; }
+.find { flex: 0 1 260px; }
+
+.link {
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--accent-deep);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.link:hover { background: var(--panel-2); }
+
+/* Cards */
+.card { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 28px; }
+.stats .card { padding: 16px 20px 18px; }
+.label { color: var(--muted); font-size: 13px; font-weight: 600; line-height: 18px; }
+
+.trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 10px; }
+.trio > div + div { padding-left: 20px; border-left: 1px solid var(--line); }
+.trio .name { display: block; color: var(--muted); font-size: 12px; line-height: 16px; }
+.trio strong { display: block; margin: 2px 0; font-size: 24px; font-weight: 700; line-height: 30px; letter-spacing: -0.02em; }
+
+/* Sections */
+.block + .block { margin-top: 32px; }
+.block { scroll-margin-top: 76px; }
+
+.section-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+h2 { font-size: 18px; font-weight: 700; line-height: 24px; letter-spacing: -0.01em; }
+
+.section-head { min-height: 36px; }
+
+/* Bets and Breakdown, in the size of the section titles they stand in for. */
+#lists .section-head { margin-bottom: 16px; }
+.switch { display: flex; gap: 20px; }
+
+.switch button {
+  padding: 4px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: -0.01em;
+}
+
+.switch button:hover { color: var(--text); }
+.switch button[aria-pressed="true"] { border-color: var(--accent); color: var(--text); font-weight: 700; }
+
+.tools { display: flex; flex: 1; justify-content: flex-end; gap: 8px; }
+.found { margin-bottom: 16px; padding: 0 4px; color: var(--muted); }
+.end { margin-left: auto; }
+.hint { color: var(--muted); font-size: 13px; }
+
+.chart { padding: 16px; }
+.plot { position: relative; height: 280px; cursor: crosshair; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.plot svg { display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.plot text { fill: var(--muted); font-size: 12px; }
+.plot .grid, .plot .rule { stroke: #ebe6db; shape-rendering: crispEdges; }
+.plot .zero, .plot .rule { stroke: var(--line-strong); }
+.plot .trend { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
+.plot .dot { fill: currentColor; stroke: var(--panel); stroke-width: 2; }
+.plot .brush { fill: rgba(154, 116, 32, 0.14); stroke: rgba(154, 116, 32, 0.65); }
+
+.tip {
+  position: absolute;
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 2px 8px rgba(28, 34, 29, 0.12);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* A shadow on the right edge for as long as there are more columns that way. */
+.scroll {
+  overflow-x: auto;
+  background:
+    linear-gradient(to left, var(--panel) 30%, transparent) right / 36px 100% no-repeat local,
+    linear-gradient(to left, rgba(28, 34, 29, 0.16), transparent) right / 14px 100% no-repeat scroll,
+    var(--panel);
+}
+
+.day + .day { margin-top: 20px; }
+.day-head { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 8px; padding: 0 4px; }
+.day-head h3 { color: var(--muted); font-size: 13px; font-weight: 600; line-height: 18px; }
+.day-head span { color: var(--muted); font-size: 13px; line-height: 18px; }
+
+.pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 76px 58px;
+  grid-template-areas: "what bet odds ev";
+  align-items: center;
+  column-gap: 14px;
+  padding: 12px 16px;
+}
+
+.pick + .pick { border-top: 1px solid var(--line); }
+
+.pick.wager {
+  grid-template-columns: minmax(0, 1fr) 284px 132px 108px 70px;
+  grid-template-areas: "what where bet odds ev";
+}
+
+.pick.missed {
+  grid-template-columns: minmax(0, 1fr) 190px 230px 84px 96px 70px;
+  grid-template-areas: "what where why stake odds ev";
+}
+
+.why { grid-area: why; }
+.why strong { display: block; font-weight: 600; line-height: 21px; }
+
+/* What went wrong can run long, so it stops at two lines. Hovering shows the rest. */
+.why span {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.stake { grid-area: stake; font-variant-numeric: tabular-nums; text-align: right; }
+.stake strong { display: block; font-weight: 600; line-height: 21px; }
+
+/* EV, right after the two prices it comes from: the deeper the gold, the bigger the edge. */
+.ev {
+  grid-area: ev;
+  justify-self: end;
+  min-width: 58px;
+  padding: 0 8px;
+  border: 1px solid rgba(154, 116, 32, 0.35);
+  border-radius: 999px;
+  background: rgba(154, 116, 32, 0.08);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 26px;
+  text-align: center;
+}
+
+.ev.mid { border-color: rgba(154, 116, 32, 0.55); background: rgba(154, 116, 32, 0.2); }
+.ev.high { border-color: rgba(154, 116, 32, 0.8); background: rgba(154, 116, 32, 0.38); }
+
+.what { grid-area: what; }
+.what strong { display: block; font-size: 15px; font-weight: 600; line-height: 21px; overflow-wrap: anywhere; }
+.what span { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; line-height: 18px; }
+
+.what .market { display: inline; margin-left: 4px; font-weight: 400; }
+
+.where { grid-area: where; }
+time { white-space: nowrap; }
+.where strong { display: block; font-weight: 600; line-height: 21px; }
+
+.odds { grid-area: odds; text-align: right; }
+.odds .warn { margin-right: 4px; color: var(--accent); vertical-align: -1px; }
+.odds strong { display: block; font-size: 16px; font-weight: 700; line-height: 21px; }
+
+.bet { grid-area: bet; display: flex; align-items: center; gap: 8px; width: 116px; }
+.bet strong { display: block; font-weight: 600; line-height: 18px; }
+
+.result {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.result.won { border-color: rgba(45, 122, 63, 0.45); background: rgba(45, 122, 63, 0.1); color: var(--pos); }
+.result.lost { border-color: rgba(196, 75, 56, 0.45); background: rgba(196, 75, 56, 0.08); color: #b03f2d; }
+.result.push { border-style: dashed; border-color: var(--muted); }
+
+/* Breakdown table */
+/* Separate, not collapsed: a name that stays put while its row scrolls would leave its line behind. */
+table { width: 100%; border-collapse: separate; border-spacing: 0; }
+th { color: var(--muted); font-weight: 500; }
+th, td { text-align: right; vertical-align: top; }
+thead th { padding: 10px 12px 8px; font-size: 12px; line-height: 16px; white-space: nowrap; }
+tbody th, tbody td, tfoot th, tfoot td { padding: 9px 12px; border-top: 1px solid var(--line); }
+td { white-space: nowrap; }
+td strong { font-weight: 600; }
+tbody th, tfoot th { color: var(--text); font-weight: 600; }
+th:first-child { width: 30%; padding-left: 16px; text-align: left; }
+th:last-child, td:last-child { padding-right: 16px; }
+tbody tr:hover > * { background: var(--bg); }
+tfoot > tr > * { border-top-color: var(--line-strong); }
+
+th button { padding: 0; border: 0; background: none; font-weight: inherit; }
+th button:hover { color: var(--text); }
+th[aria-sort] button { color: var(--text); font-weight: 600; }
+.arrow:not(:empty) { margin-left: 4px; }
+
+/* A row that opens its bets */
+.opens { cursor: pointer; }
+.row-link { padding: 0; border: 0; background: none; font-weight: inherit; text-align: left; }
+.opens:hover .row-link { text-decoration: underline; text-underline-offset: 3px; }
+
+.part + .part { margin-top: 28px; }
+.part h3 { margin-bottom: 8px; padding: 0 4px; color: var(--muted); font-size: 13px; font-weight: 600; line-height: 18px; }
+
+/* Loading, empty and error messages */
+.message { padding: 48px 24px; text-align: center; }
+.message h2 { margin-bottom: 4px; }
+.message p { color: var(--muted); }
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel);
+  font-weight: 600;
+}
+
+.button:hover { background: var(--panel-2); }
+.message .button { margin-top: 16px; }
+.more { display: flex; justify-content: center; margin-top: 20px; }
+
+.foot {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 28px;
+  margin-top: 40px;
+  padding: 20px 0 48px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.foot strong { display: block; color: var(--text); font-weight: 600; }
+
+@media (max-width: 1080px) {
+  .pick.wager { grid-template-columns: minmax(0, 1fr) 170px 124px 104px 70px; column-gap: 12px; }
+  .stats { grid-template-columns: 1fr; gap: 12px; margin-bottom: 24px; }
+
+  /* The book and time drop under the bet's name. */
+  .pick.missed {
+    grid-template-columns: minmax(0, 1fr) 176px 80px 96px 66px;
+    grid-template-areas: "what why stake odds ev" "where why stake odds ev";
+    column-gap: 12px;
+  }
+
+  .missed .where strong { display: inline; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 16px; }
+  .missed .where strong::after { content: " · "; }
+  .missed .where .sub { display: inline; }
+}
+
+@media (max-width: 720px) {
+  .wrap { padding: 0 16px; }
+
+  .bar .wrap { flex-wrap: wrap; padding-top: 10px; padding-bottom: 6px; }
+  .updated { font-size: 12px; }
+  .tabs { order: 3; width: 100%; margin-left: -12px; }
+  .tabs a { height: 36px; }
+
+  .head, main > h1 { padding: 20px 0 14px; }
+  .head .seg { display: flex; width: 100%; }
+  .head .seg button { flex: 1; height: 36px; }
+
+  /* 16px, or an iPhone zooms in when one is tapped. */
+  .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 0 16px; }
+  .field { height: 40px; }
+  .field input, .field select { font-size: 16px; }
+  .field.date { flex-direction: column; align-items: stretch; gap: 0; height: 54px; padding: 6px 14px; border-radius: 16px; line-height: 16px; }
+  .field.date input { height: 24px; line-height: 24px; }
+  .filters .link { grid-column: 1 / -1; }
+
+  .stats .card { padding: 14px 16px; }
+  .trio { grid-template-columns: 1.2fr 1.3fr 0.8fr; }
+  .trio > div + div { padding-left: 12px; }
+  .trio > div { padding-right: 4px; }
+  .trio strong { font-size: clamp(15px, 4.8vw, 20px); line-height: 26px; }
+
+  /* The bet drops under the boost's name, and EV under the odds. */
+  .pick {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas: "what odds" "what ev" "bet ev";
+    align-items: start;
+    column-gap: 12px;
+    padding: 12px;
+  }
+
+  .pick.wager {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto 1fr auto auto;
+    grid-template-areas: "what odds" "what ev" "where ev" "bet ev";
+  }
+
+  .pick.missed {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto 1fr auto auto;
+    grid-template-areas: "what odds" "what ev" "where ev" "why stake";
+  }
+
+  .why, .stake { margin-top: 8px; }
+  .meaning { display: none; }
+
+  .where strong { display: inline; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 16px; }
+  .where strong::after { content: " · "; }
+  .where .sub { display: inline; }
+
+  .bet { width: auto; margin-top: 8px; }
+  .ev { margin-top: 6px; }
+
+  #views, #bets-status { display: flex; width: 100%; }
+  #views button, #bets-status button { flex: 1; }
+  .section-head { flex-wrap: wrap; }
+  .tools { flex: 1 0 100%; flex-wrap: wrap; }
+  .find, .pick-reason { flex: 1 0 100%; }
+
+  .plot { height: 220px; }
+  .chart { padding: 12px; }
+
+  /* The names stay put while the books scroll sideways. */
+  th:first-child { position: sticky; left: -1px; z-index: 1; width: auto; min-width: 116px; padding-left: 12px; background: var(--panel); }
+  thead th, tbody th, tbody td, tfoot th, tfoot td { padding-left: 8px; padding-right: 8px; }
+  tr > th:first-child { padding-left: 13px; }
+
+  .foot { grid-template-columns: 1fr; }
+}

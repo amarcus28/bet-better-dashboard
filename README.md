@@ -13,6 +13,9 @@ The page rebuilds the pivots in the browser:
 There is no live link to the spreadsheet. Order ids are not readable from
 this page. Bovada picks are not in the database yet.
 
+`missed.html` shows the bets the bot didn't place, and why. It shares its look
+(`site.css`) and most of its code (`shared.js`) with the results page.
+
 Site: https://amarcus28.github.io/bet-better-dashboard/
 
 ## Local preview
