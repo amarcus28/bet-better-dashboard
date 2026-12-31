@@ -5,33 +5,22 @@
   const SUPABASE_KEY = "sb_publishable_uYrKVr0Ex6Ttva21StRkDA_wthWhuzs";
   const SELECT = "run_date,sport,parlay_bet,bovada_odds,fair_odds,ev_pct,stake,outcome,profit,closing_fair_odds,clv_pct,synced_at";
   const SETTLED = new Set(["won", "lost", "push", "void"]);
-  const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
   const state = { picks: [], sport: "", placed: false, limit: PAGE };
 
-  const els = {
-    snapshot: document.querySelector("#snapshot"),
-    banner: document.querySelector("#banner"),
-    filters: document.querySelector("#filters"),
-    sports: document.querySelector("#sports"),
-    placed: document.querySelector("#placed"),
-    kpis: document.querySelector("#kpis"),
-    sportPanel: document.querySelector("#sport-panel"),
-    sportRoot: document.querySelector("#sport-root"),
-    log: document.querySelector("#log"),
-    logMeta: document.querySelector("#log-meta"),
-    logRoot: document.querySelector("#log-root"),
-  };
+  const els = Object.fromEntries(
+    ["updated", "scope", "message", "content", "sports", "stats", "log-count", "log-root", "sport-root"].map((id) => [
+      id,
+      document.getElementById(id),
+    ]),
+  );
 
   const moneyFormat = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
   const stampFormat = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/New_York",
-    day: "numeric",
     month: "short",
-    hour: "2-digit",
+    day: "numeric",
+    hour: "numeric",
     minute: "2-digit",
-    hourCycle: "h23",
-    timeZoneName: "short",
   });
 
   function el(tag, className, text) {
@@ -45,17 +34,18 @@
     return typeof value === "number" && Number.isFinite(value) ? value : null;
   }
 
-  function money(value) {
-    return value == null ? "—" : moneyFormat.format(value);
+  function money(value, signed) {
+    if (value == null) return "—";
+    return `${signed && value >= 0.005 ? "+" : ""}${moneyFormat.format(value).replace("-", "−")}`;
   }
 
   function percent(value) {
-    return value == null ? "—" : `${value.toFixed(1)}%`;
+    return value == null ? "—" : `${value.toFixed(1).replace("-", "−")}%`;
   }
 
   function odds(value) {
     if (value == null) return "—";
-    return value > 0 ? `+${value}` : String(value);
+    return `${value > 0 ? "+" : "−"}${Math.abs(value)}`;
   }
 
   function tone(value) {
@@ -67,19 +57,17 @@
     return `${value.toLocaleString()} ${noun}${value === 1 ? "" : "s"}`;
   }
 
-  // run_date is a calendar day with no time, so it is never shifted to a time zone.
+  // run_date is a calendar day with no time, so it is read and shown in UTC and never shifts.
   function formatDay(iso) {
-    const match = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (!match) return "—";
-    return `${Number(match[3])} ${MONTHS_SHORT[Number(match[2]) - 1]} ${match[1]}`;
+    const date = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);
+    if (Number.isNaN(date.getTime())) return "No Date";
+    const year = date.getUTCFullYear() === new Date().getFullYear() ? undefined : "numeric";
+    return date.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "short", day: "numeric", year });
   }
 
   function formatStamp(iso) {
     const date = new Date(iso);
-    if (Number.isNaN(date.getTime())) return "";
-    const parts = stampFormat.formatToParts(date);
-    const get = (type) => parts.find((part) => part.type === type)?.value || "";
-    return `${get("day")} ${get("month")} ${get("hour")}:${get("minute")} ${get("timeZoneName")}`;
+    return Number.isNaN(date.getTime()) ? "" : `Updated ${stampFormat.format(date)} ET`;
   }
 
   function toPick(row) {
@@ -137,143 +125,212 @@
     return summary;
   }
 
-  function filteredPicks() {
-    return state.picks.filter((pick) => (!state.sport || pick.sport === state.sport) && (!state.placed || pick.placed));
+  function inScope() {
+    return state.picks.filter((pick) => !state.placed || pick.placed);
   }
 
-  function kpi(label, value, sub, valueClass) {
-    const card = el("article", "kpi");
-    card.append(el("span", null, label));
-    card.append(el("strong", valueClass || "", value));
-    if (sub) card.append(el("em", null, sub));
+  function pickSport(sport) {
+    state.sport = state.sport === sport ? "" : sport;
+    state.limit = PAGE;
+    render();
+  }
+
+  function pressable(className, pressed, onClick, ...content) {
+    const button = el("button", className);
+    button.type = "button";
+    if (pressed != null) button.setAttribute("aria-pressed", String(pressed));
+    button.append(...content);
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  // Redrawing replaces the buttons, so the one just used gets the keyboard focus back.
+  function redraw(root, nodes) {
+    const index = [...root.querySelectorAll("button")].indexOf(document.activeElement);
+    root.replaceChildren(...nodes);
+    if (index >= 0) root.querySelectorAll("button")[index]?.focus({ preventScroll: true });
+  }
+
+  function renderScope() {
+    const option = (label, placed) =>
+      pressable("", state.placed === placed, () => {
+        state.placed = placed;
+        state.limit = PAGE;
+        render();
+      }, label);
+    redraw(els.scope, [option("All Picks", false), option("Bets Placed", true)]);
+  }
+
+  function renderSportPills(picks) {
+    const sports = [...new Set(state.picks.map((pick) => pick.sport))];
+    const size = (sport) => picks.filter((pick) => pick.sport === sport).length;
+    const total = (sport) => state.picks.filter((pick) => pick.sport === sport).length;
+    sports.sort((a, b) => total(b) - total(a) || a.localeCompare(b));
+    const pill = (sport, label, n) =>
+      pressable("pill", state.sport === sport, () => pickSport(sport), label, el("span", "n", n.toLocaleString()));
+    redraw(els.sports, [pill("", "All Sports", picks.length), ...sports.map((sport) => pill(sport, sport, size(sport)))]);
+  }
+
+  function stat(name, value, valueClass, ...subs) {
+    const box = el("div");
+    box.append(el("span", "name", name), el("strong", valueClass, value), ...subs.map((sub) => el("span", "sub", sub)));
+    return box;
+  }
+
+  function statCard(label, ...stats) {
+    const card = el("div", "card");
+    const trio = el("div", "trio");
+    trio.append(...stats);
+    card.append(el("h2", "label", label), trio);
     return card;
   }
 
-  function renderKpis(summary) {
+  function renderStats(summary) {
     const settled = summary.settled > 0;
-    els.kpis.replaceChildren(
-      kpi("Picks", summary.picks.toLocaleString(), `${count(summary.bets, "bet")} placed`),
-      kpi("Avg EV", percent(summary.ev), "when logged"),
-      kpi(
-        "Avg CLV",
-        percent(summary.clv),
-        summary.clvCount
-          ? `${percent((summary.clvPositive / summary.clvCount) * 100)} positive · ${count(summary.clvCount, "pick")}`
-          : "no later price yet",
+    els.stats.replaceChildren(
+      statCard(
+        "Picks",
+        stat("Total", summary.picks.toLocaleString(), "", `${count(summary.bets, "bet")} placed`),
+        stat("Avg EV", percent(summary.ev), "", "when logged"),
+        stat(
+          "Avg CLV",
+          percent(summary.clv),
+          "",
+          ...(summary.clvCount
+            ? [`${percent((summary.clvPositive / summary.clvCount) * 100)} positive`, `of ${count(summary.clvCount, "pick")}`]
+            : ["no later price yet"]),
+        ),
       ),
-      kpi("Staked", money(summary.staked), `${summary.open.toLocaleString()} open`),
-      kpi("Record", `${summary.won}–${summary.lost}`, `${summary.push} push`),
-      kpi(
-        "Profit",
-        settled ? money(summary.profit) : "—",
-        settled ? `${percent(summary.roi)} ROI · ${money(summary.expected)} expected` : "nothing settled",
-        settled ? tone(summary.profit) : "flat",
+      statCard(
+        "Bets Placed",
+        stat(
+          "Profit",
+          settled ? money(summary.profit, true) : "—",
+          settled ? tone(summary.profit) : "flat",
+          ...(settled ? [`${percent(summary.roi)} ROI`, `${money(summary.expected, true)} expected`] : ["nothing settled"]),
+        ),
+        stat("Record", settled ? `${summary.won}–${summary.lost}` : "—", "", summary.push ? `${summary.push} push` : "won–lost"),
+        stat("Staked", money(summary.staked), "", `${summary.open.toLocaleString()} open`),
       ),
     );
   }
 
-  function renderSportPills() {
-    const sports = [...new Set(state.picks.map((pick) => pick.sport))].sort((a, b) => a.localeCompare(b));
-    const pills = ["", ...sports].map((sport) => {
-      const button = el("button", null, sport || "All sports");
-      button.type = "button";
-      button.setAttribute("aria-pressed", state.sport === sport ? "true" : "false");
-      button.addEventListener("click", () => {
-        state.sport = state.sport === sport ? "" : sport;
-        state.limit = PAGE;
-        render();
-      });
-      return button;
-    });
-    els.sports.replaceChildren(...pills);
+  function cell(tag, value, sub, className) {
+    const node = el(tag, className);
+    node.append(value);
+    if (sub) node.append(el("span", "sub", sub));
+    return node;
   }
 
-  function tableOf(className, columns) {
-    const table = el("table", className);
-    const head = el("thead");
-    const tr = el("tr");
-    for (const [name, isNumber] of columns) tr.append(el("th", isNumber ? "num" : "", name));
-    head.append(tr);
-    const body = el("tbody");
-    table.append(head, body);
-    const wrap = el("div", "table-wrap");
-    wrap.append(table);
-    return { wrap, body };
-  }
-
+  // Every sport stays listed when one is picked, so it can be compared with the rest.
   function renderSports(picks) {
     const groups = new Map();
-    for (const pick of picks) {
-      if (!groups.has(pick.sport)) groups.set(pick.sport, []);
-      groups.get(pick.sport).push(pick);
+    for (const pick of picks) groups.set(pick.sport, [...(groups.get(pick.sport) || []), pick]);
+    const rows = [...groups].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+    const table = el("table");
+    const head = el("tr");
+    // Two numbers to a column, the second one small and named under the first.
+    for (const [name, sub] of [["Sport", "Staked"], ["Picks", "Bets"], ["EV", "CLV"], ["Record"], ["Profit", "ROI"]]) {
+      head.append(cell("th", name, sub));
     }
-    const rows = [...groups.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
-    if (!rows.length) {
-      els.sportRoot.replaceChildren(el("p", "muted", "No picks match these filters."));
-      return;
-    }
-    const { wrap, body } = tableOf("", [
-      ["Sport"], ["Picks", true], ["Avg EV", true], ["Avg CLV", true], ["Bets", true],
-      ["Staked", true], ["Record", true], ["Profit", true], ["ROI", true],
-    ]);
+    const thead = el("thead");
+    thead.append(head);
+    const body = el("tbody");
     for (const [sport, items] of rows) {
       const summary = summarize(items);
       const settled = summary.settled > 0;
-      const tr = el("tr");
-      tr.append(el("td", null, sport));
-      tr.append(el("td", "num", summary.picks.toLocaleString()));
-      tr.append(el("td", "num", percent(summary.ev)));
-      tr.append(el("td", "num", percent(summary.clv)));
-      tr.append(el("td", "num", summary.bets.toLocaleString()));
-      tr.append(el("td", "num", summary.bets ? money(summary.staked) : "—"));
-      tr.append(el("td", "num", settled ? `${summary.won}–${summary.lost}` : "—"));
-      tr.append(el("td", `num ${settled ? tone(summary.profit) : "flat"}`, settled ? money(summary.profit) : "—"));
-      tr.append(el("td", "num", percent(summary.roi)));
+      const tr = el("tr", state.sport === sport ? "on" : "");
+      tr.append(
+        cell("td", pressable("", state.sport === sport, () => pickSport(sport), sport), money(summary.staked)),
+        cell("td", summary.picks.toLocaleString(), summary.bets.toLocaleString()),
+        cell("td", percent(summary.ev), percent(summary.clv)),
+        cell("td", settled ? `${summary.won}–${summary.lost}` : "—"),
+        cell("td", settled ? money(summary.profit, true) : "—", percent(summary.roi), settled ? tone(summary.profit) : "flat"),
+      );
       body.append(tr);
     }
-    els.sportRoot.replaceChildren(wrap);
+    table.append(thead, body);
+    redraw(els["sport-root"], [table]);
+  }
+
+  const RESULTS = { won: ["W", "Won"], lost: ["L", "Lost"], push: ["P", "Push"], void: ["V", "Void"] };
+
+  function betNode(pick) {
+    const box = el("div", "bet");
+    const [letter, word] = (pick.settled && RESULTS[pick.outcome]) || ["", "Open"];
+    const mark = el("span", `result ${pick.settled ? (pick.outcome === "void" ? "push" : pick.outcome) : ""}`, letter || "–");
+    mark.setAttribute("role", "img");
+    mark.setAttribute("aria-label", word);
+    mark.title = word;
+    const text = el("div");
+    text.append(
+      pick.settled ? el("strong", tone(pick.profit), money(pick.profit, true)) : el("strong", null, "Open"),
+      el("span", "sub", `${money(pick.stake)} bet`),
+    );
+    box.append(mark, text);
+    return box;
+  }
+
+  function pickNode(pick) {
+    const row = el("li", "pick");
+    const ev = el("div", `ev ${pick.ev >= 15 ? "high" : pick.ev >= 8 ? "mid" : ""}`);
+    ev.title = "EV";
+    ev.append(el("span", "sr", "EV "), percent(pick.ev));
+    const what = el("div", "what");
+    what.append(
+      el("strong", null, pick.boost),
+      el("span", null, pick.clv == null ? pick.sport : `${pick.sport} · CLV ${percent(pick.clv)}`),
+    );
+    const price = el("div", "odds");
+    price.append(el("strong", null, odds(pick.odds)), el("span", "sub", `Fair ${odds(pick.fair)}`));
+    row.append(what);
+    if (pick.placed) row.append(betNode(pick));
+    row.append(price, ev);
+    return row;
+  }
+
+  function message(title, text, button) {
+    const card = el("div", "card message");
+    card.append(el("h2", null, title), el("p", null, text));
+    if (button) card.append(button);
+    return card;
   }
 
   function renderLog(picks) {
-    els.logMeta.textContent = count(picks.length, "pick");
+    els["log-count"].textContent = picks.length.toLocaleString();
     if (!picks.length) {
-      els.logRoot.replaceChildren(el("p", "muted", "No picks match these filters."));
+      const clear = pressable("button", null, () => {
+        Object.assign(state, { sport: "", placed: false, limit: PAGE });
+        render();
+      }, "Clear Filters");
+      els["log-root"].replaceChildren(message("No Picks Match", "Try another sport, or all picks.", clear));
       return;
     }
-    const shown = picks.slice(0, state.limit);
-    const { wrap, body } = tableOf("bets", [
-      ["Date"], ["Sport"], ["Boost"], ["Odds", true], ["Fair", true], ["EV", true], ["CLV", true],
-      ["Stake", true], ["Result"], ["Profit", true],
-    ]);
-    for (const pick of shown) {
-      const profit = pick.settled ? pick.profit : null;
-      const tr = el("tr");
-      tr.append(el("td", "day", formatDay(pick.day)));
-      tr.append(el("td", null, pick.sport));
-      tr.append(el("td", "boost", pick.boost));
-      tr.append(el("td", "num", odds(pick.odds)));
-      tr.append(el("td", "num", odds(pick.fair)));
-      tr.append(el("td", "num", percent(pick.ev)));
-      tr.append(el("td", "num", percent(pick.clv)));
-      tr.append(el("td", "num", pick.placed ? money(pick.stake) : "—"));
-      const result = el("td");
-      if (pick.placed) result.append(el("span", `tag ${tone(profit)}`, pick.outcome || "open"));
-      else result.textContent = "—";
-      tr.append(result);
-      tr.append(el("td", `num ${tone(profit)}`, money(profit)));
-      body.append(tr);
+    const days = new Map();
+    for (const pick of picks) days.set(pick.day, [...(days.get(pick.day) || []), pick]);
+    const parts = [];
+    let shown = 0;
+    for (const [day, items] of days) {
+      // Whole days only, so a day's count always matches its list.
+      if (shown >= state.limit) break;
+      shown += items.length;
+      const section = el("section", "day");
+      const head = el("div", "day-head");
+      head.append(el("h3", null, formatDay(day)), el("span", null, count(items.length, "pick")));
+      const list = el("ul", "card");
+      list.append(...items.map(pickNode));
+      section.append(head, list);
+      parts.push(section);
     }
-    const parts = [wrap];
-    if (shown.length < picks.length) {
-      const more = el("button", "more", `Show more (${shown.length.toLocaleString()} of ${picks.length.toLocaleString()})`);
-      more.type = "button";
-      more.addEventListener("click", () => {
-        state.limit += PAGE;
+    if (shown < picks.length) {
+      const more = el("div", "more");
+      more.append(pressable("button", null, () => {
+        state.limit = shown + PAGE;
         render();
-      });
+      }, `Show More (${shown.toLocaleString()} of ${picks.length.toLocaleString()})`));
       parts.push(more);
     }
-    els.logRoot.replaceChildren(...parts);
+    els["log-root"].replaceChildren(...parts);
   }
 
   function readUrl() {
@@ -281,7 +338,6 @@
     const sport = params.get("sport") || "";
     state.sport = state.picks.some((pick) => pick.sport === sport) ? sport : "";
     state.placed = params.get("placed") === "1";
-    els.placed.checked = state.placed;
   }
 
   function writeUrl() {
@@ -294,10 +350,12 @@
   }
 
   function render() {
-    const picks = filteredPicks();
-    renderSportPills();
-    renderKpis(summarize(picks));
-    renderSports(picks);
+    const scope = inScope();
+    const picks = scope.filter((pick) => !state.sport || pick.sport === state.sport);
+    renderScope();
+    renderSportPills(scope);
+    renderStats(summarize(picks));
+    renderSports(scope);
     renderLog(picks);
     writeUrl();
   }
@@ -326,32 +384,25 @@
     }
   }
 
-  els.placed.addEventListener("change", () => {
-    state.placed = els.placed.checked;
-    state.limit = PAGE;
-    render();
-  });
+  function say(title, text) {
+    els.message.replaceChildren(el("h2", null, title), el("p", null, text));
+  }
 
   async function init() {
     try {
       state.picks = await loadPicks();
     } catch (error) {
-      els.banner.hidden = false;
-      els.banner.textContent = "Could not load Bovada picks from Supabase.";
-      els.snapshot.textContent = "Picks unavailable";
+      say("Couldn't Load Picks", "Supabase didn't send them. Refresh the page to try again.");
       return;
     }
     if (!state.picks.length) {
-      els.snapshot.textContent = "No picks yet";
+      say("No Picks Yet", "They show up here after the bot's next run.");
       return;
     }
-    const synced = formatStamp(state.picks.reduce((max, pick) => (pick.synced > max ? pick.synced : max), ""));
-    els.snapshot.textContent = [
-      count(state.picks.length, "pick"),
-      `latest ${formatDay(state.picks[0].day)}`,
-      synced && `updated ${synced}`,
-    ].filter(Boolean).join(" · ");
-    for (const section of [els.filters, els.kpis, els.sportPanel, els.log]) section.hidden = false;
+    els.updated.textContent = formatStamp(state.picks.reduce((max, pick) => (pick.synced > max ? pick.synced : max), ""));
+    els.message.hidden = true;
+    els.content.hidden = false;
+    els.scope.hidden = false;
     readUrl();
     render();
   }

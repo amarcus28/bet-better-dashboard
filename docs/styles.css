@@ -412,7 +412,7 @@ tr.total td {
   font-size: 13px;
 }
 
-.foot a, .miss-note a { color: var(--accent); }
+.foot a { color: var(--accent); }
 
 .title-block {
   display: flex;
@@ -448,9 +448,7 @@ td.wrap {
   max-width: 280px;
 }
 
-.bets td.num, .bets td.day { white-space: nowrap; }
-
-.bets td.boost { min-width: 220px; }
+.bets td.num { white-space: nowrap; }
 
 .subline {
   display: block;
