@@ -280,8 +280,6 @@
     tableRoot: document.querySelector("#table-root"),
     betsMeta: document.querySelector("#bets-meta"),
     betsRoot: document.querySelector("#bets-root"),
-    bovadaKpis: document.querySelector("#bovada-kpis"),
-    bovadaRoot: document.querySelector("#bovada-root"),
   };
 
   const oddsTip = el("div", "odds-tip");
@@ -1134,81 +1132,6 @@
     else renderMatrix(bets, (bet) => bet.league, "League");
   }
 
-  function average(values) {
-    if (!values.length) return null;
-    return values.reduce((sum, value) => sum + value, 0) / values.length;
-  }
-
-  function renderBovada() {
-    const rows = state.data.bovada || [];
-    if (!rows.length) {
-      els.bovadaKpis.replaceChildren();
-      els.bovadaRoot.replaceChildren(el("p", "muted", "Bovada picks are not in the database."));
-      return;
-    }
-    const evs = rows.map((row) => num(row.ev_pct)).filter((value) => value != null);
-    const clvs = rows.map((row) => num(row.clv_pct)).filter((value) => value != null);
-    const positiveClv = clvs.filter((value) => value > 0).length;
-    const placed = rows.filter((row) => num(row.stake));
-    const staked = placed.reduce((sum, row) => sum + row.stake, 0);
-    const profit = placed.reduce((sum, row) => sum + (num(row.profit) || 0), 0);
-    const expected = placed.reduce((sum, row) => {
-      const ev = num(row.ev_pct);
-      return ev == null ? sum : sum + row.stake * (ev / 100);
-    }, 0);
-    const record = { won: 0, lost: 0, push: 0 };
-    for (const row of placed) {
-      const outcome = String(row.outcome || "").toLowerCase();
-      if (outcome === "won") record.won += 1;
-      else if (outcome === "push") record.push += 1;
-      else if (outcome) record.lost += 1;
-    }
-    els.bovadaKpis.replaceChildren(
-      kpi("Picks", rows.length.toLocaleString(), `${points(average(evs))} avg EV`),
-      kpi("Avg CLV", points(average(clvs)), clvs.length ? `${ratio(positiveClv / clvs.length)} positive` : "no closing line"),
-      kpi("Staked", money(staked), `${placed.length} bets placed`),
-      kpi("Profit", money(profit), staked ? `${ratio(profit / staked)} ROI` : "—", tone(profit)),
-      kpi("Expected", money(expected), "stake × EV, placed bets"),
-      kpi("Record", `${record.won}–${record.lost}`, `${record.push} push`),
-    );
-
-    const sports = new Map();
-    for (const row of rows) {
-      const sport = row.sport || "—";
-      if (!sports.has(sport)) sports.set(sport, []);
-      sports.get(sport).push(row);
-    }
-    const table = el("table");
-    const head = el("tr");
-    for (const name of ["Sport", "Picks", "Avg EV", "Avg CLV", "Bets", "Staked", "Profit", "ROI"]) {
-      head.append(el("th", name === "Sport" ? "" : "num", name));
-    }
-    const headEl = el("thead");
-    headEl.append(head);
-    table.append(headEl);
-    const body = el("tbody");
-    const sportRows = [...sports.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-    for (const [sport, items] of sportRows) {
-      const placedItems = items.filter((row) => num(row.stake));
-      const sportStake = placedItems.reduce((sum, row) => sum + row.stake, 0);
-      const sportProfit = placedItems.reduce((sum, row) => sum + (num(row.profit) || 0), 0);
-      const tr = el("tr");
-      tr.append(el("td", null, sport));
-      tr.append(el("td", "num", String(items.length)));
-      tr.append(el("td", "num", points(average(items.map((row) => num(row.ev_pct)).filter((value) => value != null)))));
-      tr.append(el("td", "num", points(average(items.map((row) => num(row.clv_pct)).filter((value) => value != null)))));
-      tr.append(el("td", "num", String(placedItems.length)));
-      tr.append(el("td", "num", money(sportStake)));
-      tr.append(el("td", `num ${tone(sportProfit)}`, money(sportProfit)));
-      tr.append(el("td", "num", sportStake ? ratio(sportProfit / sportStake) : "—"));
-      body.append(tr);
-    }
-    table.append(body);
-    const wrap = el("div", "table-wrap");
-    wrap.append(table);
-    els.bovadaRoot.replaceChildren(wrap);
-  }
-
   function viewFromHash() {
     const hash = location.hash.replace("#", "");
     if (hash === "markets") return "market";
@@ -1328,7 +1251,7 @@
       return;
     }
     const latest = bets.reduce((max, bet) => (bet.placed_at > max ? bet.placed_at : max), "");
-    state.data = { bets, bovada: [] };
+    state.data = { bets };
     const when = latest
       ? new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" }).format(new Date(latest))
       : "no bets yet";
@@ -1342,7 +1265,6 @@
     els.from.value = state.from;
     els.to.value = state.to;
     els.settled.checked = state.settled;
-    renderBovada();
     render();
     if (scrollToBets) document.querySelector("#bets")?.scrollIntoView({ block: "start" });
   }

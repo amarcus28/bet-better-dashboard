@@ -11,7 +11,11 @@ The page rebuilds the pivots in the browser:
 - the bet log
 
 There is no live link to the spreadsheet. Order ids are not readable from
-this page. Bovada picks are not in the database yet.
+this page.
+
+`bovada.html` shows Bovada parlay boosts, kept apart from the main results. The
+Bovada booster bot copies them from its sheet to the `bovada_picks` table after
+each run, and the page reads the `dashboard_bovada_picks` view.
 
 Site: https://amarcus28.github.io/bet-better-dashboard/
 
