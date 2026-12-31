@@ -1,205 +1,92 @@
 (() => {
-  const BOOK_ORDER = ["ProphetX", "Kalshi", "Novig", "Polymarket"];
-  const PAGE = 60;
-  const FETCH_PAGE = 1000;
-  const SUPABASE_URL = "https://pygnirbppsekiwzwtdvj.supabase.co";
-  const SUPABASE_KEY = "sb_publishable_uYrKVr0Ex6Ttva21StRkDA_wthWhuzs";
-  const SELECT = [
-    "id",
-    "alerted_at",
-    "recorded_at",
-    "book",
-    "reason",
-    "detail",
-    "tournament",
-    "matchup",
-    "match_date",
-    "market",
-    "bet",
-    "discord_odds",
-    "book_odds",
-    "recommended_stake",
-    "ev_pct",
-  ].join(",");
+  const {
+    PAGE, FILTERS, leagueGroup, resolveLeagueParam, el, num, money, points, ratio, count, payoutPerUnit, dateOf,
+    dayKey, formatKey, booksIn, pressable, redraw, stat, statCard, message, oddsNode, evNode, sortHeader,
+    tableRow, tableCard, dayList, fillFilters, showFilters, passes, loadRows, latest, byId, wholeMoneyFormat,
+    timeFormat, whenFormat, stampFormat,
+  } = window.BetBetter;
 
-  const EDGE_REASONS = [
-    ["event_not_found", "Event not found", "Game is not on that book."],
-    ["market_not_found", "Market not found", "Game is there, this market or line is not."],
-    ["selection_not_found", "Selection not found", "Market is there, this side or player is not."],
-    ["unsupported_market", "Unsupported market", "Bot could not interpret the alert."],
-    ["odds_not_better", "Odds not better", "Market was found and the book's price was worse than Discord."],
-    ["no_liquidity", "No liquidity", "No quote, or not enough size, at an acceptable price."],
-    ["order_rejected", "Order rejected", "Order was sent and the book refused it."],
-    ["order_not_filled", "Order not filled", "Order was accepted and nothing filled."],
-    ["order_unknown", "Order unknown", "Order was sent and the bot could not tell whether it filled."],
-    ["trading_blocked", "Trading blocked", "Book is refusing all bets: a location check, an account lock, or a Kalshi block."],
-    ["balance_empty", "Balance empty", "Price was fine and there was no cash."],
-    ["stake_too_small", "Stake too small", "Recommended size could not buy one contract."],
-    ["client_error", "Client error", "Book client failed before an order was sent."],
-    ["history_unavailable", "History unavailable", "Open bets could not be read, so the whole batch was not placed."],
+  // Why a bet wasn't placed: the code the bot saves, its name here, and what it means.
+  const MISSED = [
+    ["event_not_found", "Event Not Found", "The game isn't on that book, or the bot couldn't match it."],
+    ["market_not_found", "Market Not Found", "The game is there, but this market or line isn't."],
+    ["selection_not_found", "Selection Not Found", "The market is there, but this side or player isn't."],
+    ["unsupported_market", "Unsupported Market", "The bot can't bet this kind of market yet."],
+    ["odds_not_better", "Odds Not Better", "The book's price was no better than Discord's."],
+    ["no_liquidity", "No Liquidity", "No price, or not enough money behind a good one."],
+    ["order_rejected", "Order Rejected", "The bot sent the order and the book refused it."],
+    ["order_not_filled", "Order Not Filled", "The book took the order, but nobody matched it."],
+    ["order_unknown", "Order Unknown", "The bot sent the order and couldn't tell if it filled."],
+    ["trading_blocked", "Trading Blocked", "The book is refusing every bet, over a location check or a lock."],
+    ["balance_empty", "Balance Empty", "Not enough money left at the book, so the bot or the book stopped it."],
+    ["stake_too_small", "Stake Too Small", "The bet was too small to buy one contract."],
+    ["client_error", "Client Error", "The bot's link to the book failed before it could order."],
+    ["history_unavailable", "History Unavailable", "The bot couldn't read its open bets, so it placed nothing."],
   ];
-  const INTENTIONAL_REASONS = [
-    ["not_offered", "Not offered", "Config says this book does not offer that tournament or market."],
-    ["other_book_open", "Other book open", "Another book already has this exact line."],
-    ["exposure_cap", "Exposure cap", "Cross-book cap left nothing to bet."],
-    ["repeat_bet", "Repeat bet", "This line was already placed, and the new size was not a top-up."],
+  const ON_PURPOSE = [
+    ["not_offered", "Not Offered", "The bot's settings say this book doesn't have that league or market."],
+    ["other_book_open", "Other Book Open", "Another book already has this exact bet."],
+    ["exposure_cap", "Exposure Cap", "The limit across books left nothing to bet."],
+    ["repeat_bet", "Repeat Bet", "Already placed, and the new alert didn't add to it."],
   ];
-  const REASONS = new Map();
-  for (const [code, label, blurb] of EDGE_REASONS) REASONS.set(code, { label, blurb });
-  for (const [code, label, blurb] of INTENTIONAL_REASONS) REASONS.set(code, { label, blurb });
-  const INTENTIONAL = new Set(INTENTIONAL_REASONS.map(([code]) => code));
-  const REASON_ORDER = new Map(
-    [...EDGE_REASONS, ...INTENTIONAL_REASONS].map(([code], index) => [code, index]),
-  );
-  const DELAY_BUCKETS = [
-    { key: "neg", label: "Before the post" },
-    { key: "lt30", label: "Under 30s" },
-    { key: "lt2", label: "30s–2m" },
-    { key: "lt5", label: "2–5m" },
-    { key: "lt15", label: "5–15m" },
-    { key: "lt60", label: "15–60m" },
-    { key: "over", label: "Over 1h" },
-    { key: "none", label: "No alert time" },
+  const REASONS = new Map([...MISSED, ...ON_PURPOSE].map(([code, name, meaning], order) => [code, { name, meaning, order }]));
+  const PURPOSEFUL = new Set(ON_PURPOSE.map(([code]) => code));
+  const WORSE = "odds_not_better";
+  // Refused orders that were really an empty account. ProphetX rarely says so: with too little left, the bot sent
+  // orders under its minimum. A newer bot saves these as balance_empty itself.
+  const TOO_SMALL = "order quantity is below the minimum";
+  const NO_MONEY = { Novig: ["INSUFFICIENT_BALANCE"], ProphetX: [TOO_SMALL, "exceeds account balance"] };
+  const DELAYS = [
+    ["Before the Alert", -Infinity, 0],
+    ["Under 30s", 0, 30],
+    ["30s to 2m", 30, 120],
+    ["2 to 5m", 120, 300],
+    ["5 to 15m", 300, 900],
+    ["15 to 60m", 900, 3600],
+    ["Over 1h", 3600, Infinity],
   ];
+  const BIGGEST = 8;
+  const SECTIONS = { reasons: "Reasons", bets: "Bets", odds: "Odds Not Better" };
 
   const state = {
     rows: [],
-    error: false,
+    onPurpose: false,
     book: "",
-    market: "",
+    league: "",
     from: "",
     to: "",
-    scope: "edge",
-    reason: "",
+    section: "reasons",
     sort: { key: "total", dir: "desc" },
-    logLimit: PAGE,
+    // These two only narrow the list of bets.
+    reason: "",
+    market: "",
+    limit: PAGE,
   };
 
-  const moneyFormat = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-  const whenFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
-  const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const stampFormat = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-    timeZoneName: "short",
-  });
+  const els = byId([
+    "updated", "message", "content", "scope", "book", "league", "from", "to", "clear", "stats", "none", "lists",
+    "section", "reasons", "bets", "bets-tools", "market", "reason", "found", "bets-root", "odds",
+  ]);
 
-  const els = {
-    snapshot: document.querySelector("#snapshot"),
-    banner: document.querySelector("#banner"),
-    note: document.querySelector("#note"),
-    filters: document.querySelector("#filters"),
-    books: document.querySelector("#books"),
-    scope: document.querySelector("#scope"),
-    market: document.querySelector("#market"),
-    from: document.querySelector("#from"),
-    to: document.querySelector("#to"),
-    clear: document.querySelector("#clear"),
-    kpis: document.querySelector("#kpis"),
-    reasonPanel: document.querySelector("#reason-panel"),
-    reasonMeta: document.querySelector("#reason-meta"),
-    clearReason: document.querySelector("#clear-reason"),
-    reasonRoot: document.querySelector("#reason-root"),
-    oddsPanel: document.querySelector("#odds-panel"),
-    oddsMeta: document.querySelector("#odds-meta"),
-    oddsRoot: document.querySelector("#odds-root"),
-    log: document.querySelector("#log"),
-    logMeta: document.querySelector("#log-meta"),
-    logRoot: document.querySelector("#log-root"),
-    empty: document.querySelector("#empty"),
-    emptyTitle: document.querySelector("#empty-title"),
-    emptyCopy: document.querySelector("#empty-copy"),
-  };
-
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = text;
-    return node;
+  function reasonOf(code) {
+    const known = REASONS.get(code);
+    if (known) return known;
+    const name = code.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+    return { name: name || "Unknown", meaning: "The bot saved a reason this page doesn't know.", order: 999 };
   }
 
-  const tip = el("div", "odds-tip");
-  tip.hidden = true;
-  tip.setAttribute("role", "tooltip");
-  document.body.append(tip);
+  /* Prices and delays */
 
-  function placeTip(text, target) {
-    if (!text) return;
-    tip.textContent = text;
-    tip.hidden = false;
-    const rect = target.getBoundingClientRect();
-    const tipRect = tip.getBoundingClientRect();
-    const left = Math.max(8, Math.min(rect.left + rect.width / 2 - tipRect.width / 2, window.innerWidth - tipRect.width - 8));
-    let top = rect.top - tipRect.height - 8;
-    if (top < 8) top = rect.bottom + 8;
-    tip.style.left = `${left}px`;
-    tip.style.top = `${top}px`;
-  }
-
-  function hideTip() {
-    tip.hidden = true;
-  }
-
-  function money(value) {
-    if (value == null || Number.isNaN(value)) return "—";
-    return moneyFormat.format(value);
-  }
-
-  function points(value) {
-    if (value == null || Number.isNaN(value)) return "—";
-    return `${value.toFixed(1)}%`;
-  }
-
-  function ratio(value) {
-    if (value == null || Number.isNaN(value)) return "—";
-    return `${(value * 100).toFixed(1)}%`;
-  }
-
-  function asNumber(value) {
-    if (typeof value === "number" && Number.isFinite(value)) return value;
-    if (typeof value === "string" && value.trim()) {
-      const parsed = Number(value);
-      if (Number.isFinite(parsed)) return parsed;
-    }
-    return null;
-  }
-
-  function formatOdds(value) {
-    if (value == null || value === "") return "—";
-    const text = String(value).trim();
-    if (!text) return "—";
-    const numeric = Number(text);
-    if (Number.isFinite(numeric) && numeric > 0 && !text.startsWith("+")) return `+${text}`;
-    return text;
-  }
-
-  function payoutPerUnit(value) {
-    const odds = Number(String(value ?? "").trim());
-    if (!Number.isFinite(odds) || (odds > -100 && odds < 100)) return null;
-    if (odds >= 100) return odds / 100;
-    return 100 / Math.abs(odds);
-  }
-
-  function priceGapPoints(discord, book) {
-    const discordPayout = payoutPerUnit(discord);
-    const bookPayout = payoutPerUnit(book);
-    if (discordPayout == null || bookPayout == null) return null;
-    const discordImplied = 1 / (1 + discordPayout);
-    const bookImplied = 1 / (1 + bookPayout);
-    return (bookImplied - discordImplied) * 100;
+  // How much likelier the book's price makes the bet than the alert's does. Above zero, the book was worse.
+  function priceGap(row) {
+    const [alert, book] = [row.discord_odds, row.odds].map(payoutPerUnit);
+    return alert == null || book == null ? null : (1 / (1 + book) - 1 / (1 + alert)) * 100;
   }
 
   function formatGap(gap) {
-    if (gap == null || !Number.isFinite(gap)) return "—";
-    if (Math.abs(gap) < 0.05) return "0.0 pts";
-    const sign = gap > 0 ? "+" : "-";
-    return `${sign}${Math.abs(gap).toFixed(1)} pts`;
+    if (gap == null) return "—";
+    if (Math.abs(gap) < 0.05) return "Same";
+    return `${Math.abs(gap).toFixed(1)} pts ${gap > 0 ? "worse" : "better"}`;
   }
 
   function gapTone(gap) {
@@ -208,863 +95,450 @@
   }
 
   function formatDelay(seconds) {
-    if (seconds == null || !Number.isFinite(seconds)) return "—";
-    const sign = seconds < 0 ? "-" : "";
-    const abs = Math.round(Math.abs(seconds));
-    if (abs < 60) return `${sign}${abs}s`;
-    const minutes = Math.floor(abs / 60);
-    const remain = abs % 60;
-    if (minutes < 60) return remain ? `${sign}${minutes}m ${remain}s` : `${sign}${minutes}m`;
-    const hours = Math.floor(minutes / 60);
-    const minRemain = minutes % 60;
-    return minRemain ? `${sign}${hours}h ${minRemain}m` : `${sign}${hours}h`;
+    if (seconds == null) return "—";
+    const total = Math.round(Math.abs(seconds));
+    const [hours, minutes, rest] = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60];
+    const parts = hours ? [`${hours}h`, minutes && `${minutes}m`] : [minutes && `${minutes}m`, (rest || !minutes) && `${rest}s`];
+    return `${seconds < 0 && total ? "−" : ""}${parts.filter(Boolean).join(" ")}`;
   }
 
-  function monthParts(iso) {
-    const match = String(iso || "").match(/^(\d{4})-(\d{2})/);
-    if (!match) return null;
-    const index = Number(match[2]) - 1;
-    if (index < 0 || index > 11) return null;
-    return { year: match[1], index };
+  // Half the money sits on each side of it, so one big bet counts for more than one small one.
+  function middle(rows, valueOf) {
+    const known = rows.filter((row) => valueOf(row) != null).sort((a, b) => valueOf(a) - valueOf(b));
+    const staked = known.filter((row) => row.stake > 0);
+    const list = staked.length ? staked : known;
+    const weight = (row) => (staked.length ? row.stake : 1);
+    const half = list.reduce((sum, row) => sum + weight(row), 0) / 2;
+    let covered = 0;
+    for (const row of list) {
+      covered += weight(row);
+      if (covered >= half) return valueOf(row);
+    }
+    return null;
   }
 
-  const easternDayFormat = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
+  // The bot saves what went wrong word for word. This tidies up codes and error messages, and leaves the rest alone.
+  function explain(row) {
+    if (row.reason === WORSE && row.gap != null) {
+      return Math.abs(row.gap) < 0.05 ? "Same price as Discord" : `${formatGap(row.gap)} than Discord`;
+    }
+    if (row.reason === "balance_empty" && row.detail.includes(TOO_SMALL)) return "Too little left for its smallest order";
+    // "order_refused:422 INSUFFICIENT_BALANCE Insufficient balance" is just "Insufficient balance".
+    let text = row.detail.replace(/^order_refused:/, "").replace(/^\d{3} +(?=\S)/, "").replace(/^[A-Z]+(_[A-Z]+)+ +(?=\S)/, "");
+    try {
+      const body = JSON.parse(text);
+      text = body.message || body.error?.message || text;
+    } catch {
+      // Plain words, not an error message in code.
+    }
+    if (/^[a-z]+(_[a-z]+)+$/i.test(text)) text = text.replace(/_/g, " ").toLowerCase();
+    text = text.replace(/^[a-z]+(_[a-z]+)+:(?=\S)/, (code) => `${code.slice(0, -1).replace(/_/g, " ")}: `);
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
 
-  function easternParts(iso) {
-    const text = String(iso || "");
-    if (!/T\d{2}:\d{2}/.test(text)) return null;
-    const date = new Date(text);
-    if (Number.isNaN(date.getTime())) return null;
-    const parts = stampFormat.formatToParts(date);
-    const get = (type) => parts.find((part) => part.type === type)?.value || "";
-    const day = get("day");
-    const month = get("month");
-    const year = get("year");
-    if (!day || !month || !year) return null;
-    return {
-      day,
-      month,
-      year,
-      hour: get("hour"),
-      minute: get("minute"),
-      second: get("second"),
-      zone: get("timeZoneName"),
+  function toMiss(raw) {
+    const text = (key) => String(raw[key] || "").trim();
+    const [alerted, recorded] = [dateOf(raw.alerted_at), dateOf(raw.recorded_at)];
+    const row = {
+      id: Number(raw.id) || 0,
+      alerted_at: raw.alerted_at,
+      recorded_at: raw.recorded_at || "",
+      day: dayKey(raw.recorded_at),
+      delay: alerted && recorded ? (recorded - alerted) / 1000 : null,
+      book: text("book") || "Unknown",
+      reason: text("reason").toLowerCase(),
+      detail: text("detail"),
+      tournament: text("tournament"),
+      matchup: text("matchup"),
+      played: text("match_date"),
+      market: text("market"),
+      bet: text("bet"),
+      odds: raw.book_odds,
+      discord_odds: raw.discord_odds,
+      stake: num(raw.recommended_stake) || 0,
+      ev: num(raw.ev_pct),
     };
+    const noMoney = (NO_MONEY[row.book] || []).some((words) => row.detail.includes(words));
+    if (row.reason === "order_rejected" && noMoney) row.reason = "balance_empty";
+    row.league = leagueGroup(row);
+    row.gap = priceGap(row);
+    row.why = explain(row);
+    return row;
   }
 
-  function easternDayKey(iso) {
-    const text = String(iso || "");
-    const fallback = text.slice(0, 10);
-    if (!/T\d{2}:\d{2}/.test(text)) return fallback;
-    const date = new Date(text);
-    if (Number.isNaN(date.getTime())) return fallback;
-    const parts = easternDayFormat.formatToParts(date);
-    const get = (type) => parts.find((part) => part.type === type)?.value || "";
-    const year = get("year");
-    const month = get("month");
-    const day = get("day");
-    if (!year || !month || !day) return fallback;
-    return `${year}-${month}-${day}`;
-  }
-
-  function formatDay(iso) {
-    if (!iso) return "—";
-    const eastern = easternParts(iso);
-    if (eastern) return `${Number(eastern.day)} ${eastern.month} ${eastern.year}`;
-    const parts = monthParts(iso);
-    const day = Number(String(iso).slice(8, 10));
-    if (!parts || !day) return String(iso);
-    return `${day} ${MONTHS_SHORT[parts.index]} ${parts.year}`;
-  }
-
-  function formatStamp(iso) {
-    const eastern = easternParts(iso);
-    if (!eastern || !eastern.hour) return "";
-    return `${eastern.day} ${eastern.month} ${eastern.year} ${eastern.hour}:${eastern.minute}:${eastern.second} ${eastern.zone}`;
-  }
-
-  function formatWhen(iso) {
-    const date = new Date(iso);
-    if (Number.isNaN(date.getTime())) return "";
-    return whenFormat.format(date);
-  }
-
-  function reasonInfo(reason) {
-    const known = REASONS.get(reason);
-    if (known) return known;
-    const label = reason
-      ? reason.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase())
-      : "Unknown";
-    return { label, blurb: "Unlisted reason code." };
-  }
-
-  function isEdge(reason) {
-    return !INTENTIONAL.has(reason);
-  }
-
-  function stakeOf(row) {
-    return row.recommendedStake == null ? 0 : row.recommendedStake;
-  }
-
-  function stakeSum(rows) {
-    return rows.reduce((sum, row) => sum + stakeOf(row), 0);
-  }
-
-  function weightedEv(rows) {
-    let stake = 0;
+  function summarize(rows) {
+    const summary = { count: rows.length, stake: 0 };
+    let staked = 0;
     let weighted = 0;
     for (const row of rows) {
-      if (row.evPct == null || !(row.recommendedStake > 0)) continue;
-      stake += row.recommendedStake;
-      weighted += row.evPct * row.recommendedStake;
+      summary.stake += row.stake;
+      if (row.ev == null || !row.stake) continue;
+      staked += row.stake;
+      weighted += row.ev * row.stake;
     }
-    return stake ? weighted / stake : null;
+    summary.ev = staked ? weighted / staked : null;
+    return summary;
   }
 
-  function weightedMedian(pairs) {
-    const weighted = pairs.filter((pair) => pair.value != null && Number.isFinite(pair.value) && pair.weight > 0);
-    const source = weighted.length
-      ? weighted
-      : pairs
-          .filter((pair) => pair.value != null && Number.isFinite(pair.value))
-          .map((pair) => ({ value: pair.value, weight: 1 }));
-    if (!source.length) return null;
-    source.sort((a, b) => a.value - b.value);
-    const total = source.reduce((sum, pair) => sum + pair.weight, 0);
-    let covered = 0;
-    for (const pair of source) {
-      covered += pair.weight;
-      if (covered >= total / 2) return pair.value;
-    }
-    return source[source.length - 1].value;
-  }
-
-  function booksIn(rows) {
-    const present = new Set(rows.map((row) => row.book).filter(Boolean));
-    const ordered = BOOK_ORDER.filter((book) => present.has(book));
-    const extras = [...present].filter((book) => !BOOK_ORDER.includes(book)).sort();
-    return ordered.concat(extras);
-  }
-
-  function dayOf(row) {
-    return easternDayKey(row.recordedAt);
-  }
-
-  function delaySeconds(alerted, recorded) {
-    if (!alerted || !recorded) return null;
-    const start = new Date(alerted).getTime();
-    const end = new Date(recorded).getTime();
-    if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
-    return (end - start) / 1000;
-  }
-
-  function bucketKey(seconds) {
-    if (seconds == null) return "none";
-    if (seconds < 0) return "neg";
-    if (seconds < 30) return "lt30";
-    if (seconds < 120) return "lt2";
-    if (seconds < 300) return "lt5";
-    if (seconds < 900) return "lt15";
-    if (seconds < 3600) return "lt60";
-    return "over";
-  }
-
-  function hasPrice(row) {
-    return row.bookOdds != null && String(row.bookOdds).trim() !== "";
-  }
-
-  function toRow(raw) {
-    const reason = String(raw.reason || "").trim().toLowerCase();
-    return {
-      id: raw.id,
-      alertedAt: raw.alerted_at || null,
-      recordedAt: raw.recorded_at || null,
-      book: String(raw.book || "").trim() || "Unknown",
-      reason,
-      detail: String(raw.detail || "").trim(),
-      tournament: String(raw.tournament || "").trim(),
-      matchup: String(raw.matchup || "").trim(),
-      matchDate: String(raw.match_date || "").trim(),
-      market: String(raw.market || "").trim(),
-      bet: String(raw.bet || "").trim(),
-      discordOdds: raw.discord_odds,
-      bookOdds: raw.book_odds,
-      recommendedStake: asNumber(raw.recommended_stake),
-      evPct: asNumber(raw.ev_pct),
-      delaySec: delaySeconds(raw.alerted_at, raw.recorded_at),
-    };
-  }
-
-  function noteFor(scope) {
-    if (scope === "intentional") {
-      return "Skipped on purpose. The book does not offer that tournament or market, another book already has the line, the exposure cap left nothing to bet, or the line was already placed and this alert was not a top-up.";
-    }
-    return "Wagers the bot did not place. Stake is Discord's recommended dollars, so bigger alerts count for more. Delay is the time from the Discord post to the skip.";
-  }
-
-  function sliceRows() {
-    const query = state.market.trim().toLowerCase();
-    return state.rows.filter((row) => {
-      const edge = isEdge(row.reason);
-      if (state.scope === "edge" && !edge) return false;
-      if (state.scope === "intentional" && edge) return false;
-      if (state.book && row.book !== state.book) return false;
-      if (query) {
-        const haystack = `${row.tournament} ${row.matchup} ${row.market} ${row.bet} ${row.detail}`.toLowerCase();
-        if (!haystack.includes(query)) return false;
-      }
-      const day = dayOf(row);
-      if (state.from && day && day < state.from) return false;
-      if (state.to && day && day > state.to) return false;
-      return true;
-    });
-  }
-
-  function kpi(label, value, sub) {
-    const card = el("article", "kpi");
-    card.append(el("span", null, label));
-    card.append(el("strong", null, value));
-    if (sub) card.append(el("em", null, sub));
-    return card;
-  }
-
-  function renderBooks(rows) {
-    const books = booksIn(rows);
-    if (state.book && !books.includes(state.book)) books.push(state.book);
-    const wanted = ["", ...books];
-    const existing = [...els.books.querySelectorAll("button")];
-    const same =
-      existing.length === wanted.length &&
-      existing.every((button, index) => (button.dataset.book || "") === wanted[index]);
-    if (same) {
-      for (const button of existing) {
-        button.setAttribute("aria-pressed", (button.dataset.book || "") === state.book ? "true" : "false");
-      }
-      return;
-    }
-    const buttons = wanted.map((book) => {
-      const button = el("button", null, book || "All books");
-      button.type = "button";
-      button.dataset.book = book;
-      button.setAttribute("aria-pressed", book === state.book ? "true" : "false");
-      button.addEventListener("click", () => {
-        state.book = state.book === book ? "" : book;
-        state.logLimit = PAGE;
-        render();
-      });
-      return button;
-    });
-    els.books.replaceChildren(...buttons);
-  }
-
-  function stakeCell(count, stake) {
-    const cell = el("td", "num cell");
-    if (!count) {
-      cell.append(el("span", "muted", "—"));
-      return cell;
-    }
-    cell.title = `${count.toLocaleString()} skips · recommended ${money(stake)}`;
-    cell.append(el("strong", null, money(stake)));
-    cell.append(el("small", null, `${count.toLocaleString()} skip${count === 1 ? "" : "s"}`));
-    return cell;
-  }
-
-  function renderReasons(slice) {
-    const books = booksIn(slice);
+  function groupBy(rows, key) {
     const groups = new Map();
-    for (const row of slice) {
-      if (!groups.has(row.reason)) groups.set(row.reason, []);
-      groups.get(row.reason).push(row);
+    for (const row of rows) {
+      if (!groups.has(row[key])) groups.set(row[key], []);
+      groups.get(row[key]).push(row);
     }
-    const reasons = [...groups.entries()].map(([reason, items]) => {
-      const byBook = {};
-      for (const book of books) {
-        const bookRows = items.filter((row) => row.book === book);
-        byBook[book] = { count: bookRows.length, stake: stakeSum(bookRows) };
-      }
-      return {
-        reason,
-        label: reasonInfo(reason).label,
-        blurb: reasonInfo(reason).blurb,
-        count: items.length,
-        stake: stakeSum(items),
-        byBook,
-      };
-    });
-    const { key, dir } = state.sort;
-    const sign = dir === "asc" ? 1 : -1;
-    reasons.sort((a, b) => {
-      if (key === "label") return a.label.localeCompare(b.label) * sign || a.reason.localeCompare(b.reason);
-      const left = key === "total" ? a.stake : a.byBook[key]?.stake || 0;
-      const right = key === "total" ? b.stake : b.byBook[key]?.stake || 0;
-      if (left !== right) return (left - right) * sign;
-      return b.stake - a.stake || (REASON_ORDER.get(a.reason) ?? 999) - (REASON_ORDER.get(b.reason) ?? 999);
-    });
-
-    const columns = [{ key: "label", name: "Reason" }]
-      .concat(books.map((book) => ({ key: book, name: book })))
-      .concat(books.length >= 2 ? [{ key: "total", name: "Total" }] : []);
-    const table = el("table", "matrix");
-    const headRow = el("tr");
-    for (const column of columns) {
-      const th = el("th", column.key === "label" ? "label sortable" : "num sortable", column.name);
-      th.title = column.key === "label" ? "Stable reason code" : "Recommended stake";
-      if (state.sort.key === column.key) {
-        th.textContent += state.sort.dir === "asc" ? " ↑" : " ↓";
-        th.setAttribute("aria-sort", state.sort.dir === "asc" ? "ascending" : "descending");
-      }
-      th.addEventListener("click", () => {
-        if (state.sort.key === column.key) state.sort.dir = state.sort.dir === "asc" ? "desc" : "asc";
-        else state.sort = { key: column.key, dir: column.key === "label" ? "asc" : "desc" };
-        render();
-      });
-      headRow.append(th);
-    }
-    const head = el("thead");
-    head.append(headRow);
-    table.append(head);
-    const body = el("tbody");
-    for (const reason of reasons) {
-      const tr = el("tr", state.reason === reason.reason ? "pick is-selected" : "pick");
-      tr.dataset.reason = reason.reason;
-      tr.tabIndex = 0;
-      tr.setAttribute("aria-pressed", state.reason === reason.reason ? "true" : "false");
-      tr.setAttribute("aria-label", `${reason.label}. ${reason.blurb}`);
-      const choose = () => {
-        state.reason = state.reason === reason.reason ? "" : reason.reason;
-        state.logLimit = PAGE;
-        render();
-      };
-      tr.addEventListener("click", choose);
-      tr.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        choose();
-      });
-      const label = el("td", "label");
-      label.title = `${reason.reason} — ${reason.blurb}`;
-      label.textContent = reason.label;
-      tr.append(label);
-      for (const book of books) tr.append(stakeCell(reason.byBook[book].count, reason.byBook[book].stake));
-      if (books.length >= 2) tr.append(stakeCell(reason.count, reason.stake));
-      body.append(tr);
-    }
-    const total = el("tr", "total");
-    total.append(el("td", "label", "All"));
-    for (const book of books) {
-      const bookRows = slice.filter((row) => row.book === book);
-      total.append(stakeCell(bookRows.length, stakeSum(bookRows)));
-    }
-    if (books.length >= 2) total.append(stakeCell(slice.length, stakeSum(slice)));
-    body.append(total);
-    table.append(body);
-    const wrap = el("div", "table-wrap");
-    wrap.append(table);
-    els.reasonRoot.replaceChildren(wrap);
-    const info = state.reason ? reasonInfo(state.reason) : null;
-    els.reasonMeta.textContent = info
-      ? `${info.label} in the skip log · ${slice.length.toLocaleString()} skips in the table`
-      : `${reasons.length.toLocaleString()} reasons · ${money(stakeSum(slice))} recommended`;
-    els.clearReason.hidden = !state.reason;
+    return groups;
   }
 
-  function headedTable(className, columns) {
-    const table = el("table", className);
-    const headRow = el("tr");
-    for (const column of columns) {
-      const th = el("th", column.num ? "num" : "", column.label);
-      if (column.title) th.title = column.title;
-      headRow.append(th);
-    }
-    const head = el("thead");
-    head.append(headRow);
-    const body = el("tbody");
-    table.append(head, body);
-    return { table, body };
+  /* Filters */
+
+  function inScope(row) {
+    return PURPOSEFUL.has(row.reason) === state.onPurpose;
   }
 
-  function dateCell(iso) {
-    const cell = el("td");
-    const label = formatDay(iso);
-    const stamp = formatStamp(iso);
-    if (!stamp) {
-      cell.textContent = label;
-      return cell;
-    }
-    const trigger = el("span", "date-hover", label);
-    trigger.tabIndex = 0;
-    trigger.dataset.stamp = stamp;
-    trigger.setAttribute("aria-label", stamp);
-    cell.append(trigger);
-    return cell;
+  function filteredRows() {
+    return state.rows.filter((row) => inScope(row) && passes(row, state));
   }
 
-  function delayCell(row) {
-    const cell = el("td", "num");
-    cell.textContent = formatDelay(row.delaySec);
-    if (row.delaySec == null) {
-      cell.title = "Discord post time was missing";
-      return cell;
-    }
-    const from = formatStamp(row.alertedAt);
-    const to = formatStamp(row.recordedAt);
-    if (from && to) cell.title = `${from} to ${to}`;
-    return cell;
+  function change(values) {
+    Object.assign(state, values, { limit: PAGE });
+    render();
   }
 
-  function matchupCell(row) {
-    const cell = el("td", "wrap");
-    cell.append(document.createTextNode(row.matchup || "—"));
-    if (row.matchDate) cell.append(el("span", "subline muted", row.matchDate));
-    return cell;
+  function clearFilters() {
+    change({ book: "", league: "", from: "", to: "" });
   }
 
-  function reasonCell(row) {
-    const info = reasonInfo(row.reason);
-    const cell = el("td", "wrap");
-    cell.title = info.blurb;
-    cell.append(document.createTextNode(info.label));
-    if (row.detail) cell.append(el("span", "subline", row.detail));
-    return cell;
+  function renderScope() {
+    const option = (onPurpose, label) =>
+      pressable("", state.onPurpose === onPurpose, () => {
+        const section = state.section === "odds" ? "reasons" : state.section;
+        change({ onPurpose, section, reason: "" });
+      }, label);
+    redraw(els.scope, [option(false, "Missed"), option(true, "Skipped on Purpose")]);
   }
 
-  function appendSkipRow(body, row, includeReason) {
-    const tr = el("tr");
-    tr.append(dateCell(row.recordedAt));
-    tr.append(delayCell(row));
-    tr.append(el("td", null, row.book || "—"));
-    if (includeReason) tr.append(reasonCell(row));
-    tr.append(el("td", "wrap", row.tournament || "—"));
-    tr.append(matchupCell(row));
-    tr.append(el("td", "wrap", row.market || "—"));
-    tr.append(el("td", "wrap", row.bet || "—"));
-    tr.append(el("td", "num", formatOdds(row.discordOdds)));
-    tr.append(el("td", "num", formatOdds(row.bookOdds)));
-    const gap = priceGapPoints(row.discordOdds, row.bookOdds);
-    tr.append(el("td", `num ${gapTone(gap)}`, formatGap(gap)));
-    tr.append(el("td", "num", money(row.recommendedStake)));
-    if (includeReason) tr.append(el("td", "num", points(row.evPct)));
-    body.append(tr);
+  /* Totals, in whole dollars */
+
+  function dollars(value) {
+    return money(value, false, wholeMoneyFormat);
   }
 
-  const SKIP_COLUMNS = [
-    { label: "Recorded" },
-    { label: "Delay", num: true, title: "recorded_at minus alerted_at" },
-    { label: "Book" },
-    { label: "Reason" },
-    { label: "Tournament" },
-    { label: "Matchup" },
-    { label: "Market" },
-    { label: "Bet" },
-    { label: "Discord", num: true, title: "Discord's American odds" },
-    { label: "Book odds", num: true, title: "American odds at the book. Higher is better for the bettor." },
-    { label: "Shorter", num: true, title: "Book implied probability minus Discord, in percentage points." },
-    { label: "Stake", num: true, title: "Discord's recommended dollars" },
-    { label: "EV", num: true },
-  ];
-
-  function renderOdds(slice) {
-    const odds = slice.filter((row) => row.reason === "odds_not_better");
-    const show = state.scope === "edge" && odds.length > 0 && (!state.reason || state.reason === "odds_not_better");
-    els.oddsPanel.hidden = !show;
-    if (!show) {
-      els.oddsRoot.replaceChildren();
-      els.oddsMeta.textContent = "";
-      return;
-    }
-    const books = booksIn(odds);
-    const priced = odds.filter(hasPrice).length;
-    els.oddsMeta.textContent = `${odds.length.toLocaleString()} skips · ${money(stakeSum(odds))} recommended · ${priced.toLocaleString()} with a book price`;
-
-    const summary = headedTable(null, [
-      { label: "Book" },
-      { label: "Skips", num: true },
-      { label: "Stake", num: true, title: "Recommended stake" },
-      { label: "Median delay", num: true, title: "Stake-weighted median of recorded_at minus alerted_at" },
-      { label: "Priced", num: true, title: "Skips where the book had a price" },
-      { label: "Shorter", num: true, title: "Stake-weighted median price gap. Positive means the book was worse." },
-    ]);
-    const summaryGroups = books.map((book) => odds.filter((row) => row.book === book));
-    if (books.length >= 2) summaryGroups.push(odds);
-    summaryGroups.forEach((items, index) => {
-      const tr = el("tr", index === books.length ? "total" : "");
-      tr.dataset.book = index === books.length ? "all" : books[index];
-      const delay = weightedMedian(items.map((row) => ({ value: row.delaySec, weight: stakeOf(row) })));
-      const gap = weightedMedian(
-        items.map((row) => ({ value: priceGapPoints(row.discordOdds, row.bookOdds), weight: stakeOf(row) })),
-      );
-      const withPrice = items.filter(hasPrice).length;
-      tr.append(el("td", "label", index === books.length ? "All" : books[index]));
-      tr.append(el("td", "num", items.length.toLocaleString()));
-      tr.append(el("td", "num", money(stakeSum(items))));
-      tr.append(el("td", "num", formatDelay(delay)));
-      tr.append(el("td", "num", `${withPrice.toLocaleString()} of ${items.length.toLocaleString()}`));
-      tr.append(el("td", `num ${gapTone(gap)}`, formatGap(gap)));
-      summary.body.append(tr);
-    });
-
-    const delayBooks = books;
-    const delayTable = el("table", "matrix");
-    const delayHeadRow = el("tr");
-    delayHeadRow.append(el("th", "label", "Delay"));
-    for (const book of delayBooks) delayHeadRow.append(el("th", "num", book));
-    if (delayBooks.length >= 2) delayHeadRow.append(el("th", "num", "Total"));
-    const delayHead = el("thead");
-    delayHead.append(delayHeadRow);
-    delayTable.append(delayHead);
-    const delayBody = el("tbody");
-    for (const bucket of DELAY_BUCKETS) {
-      const matching = odds.filter((row) => bucketKey(row.delaySec) === bucket.key);
-      if (!matching.length) continue;
-      const tr = el("tr");
-      tr.append(el("td", "label", bucket.label));
-      for (const book of delayBooks) {
-        const bookRows = matching.filter((row) => row.book === book);
-        tr.append(stakeCell(bookRows.length, stakeSum(bookRows)));
-      }
-      if (delayBooks.length >= 2) tr.append(stakeCell(matching.length, stakeSum(matching)));
-      delayBody.append(tr);
-    }
-    delayTable.append(delayBody);
-
-    const previewRows = odds
-      .slice()
-      .sort((a, b) => stakeOf(b) - stakeOf(a) || (b.delaySec || 0) - (a.delaySec || 0));
-    const preview = previewRows.slice(0, 8);
-    const previewColumns = SKIP_COLUMNS.filter((column) => column.label !== "Reason" && column.label !== "EV");
-    const previewTable = headedTable("bets", previewColumns);
-    for (const row of preview) appendSkipRow(previewTable.body, row, false);
-
-    const root = document.createDocumentFragment();
-    const byBook = el("div", "miss-block");
-    byBook.append(el("h3", null, "By book"));
-    const summaryWrap = el("div", "table-wrap");
-    summaryWrap.append(summary.table);
-    byBook.append(summaryWrap);
-    const byDelay = el("div", "miss-block");
-    byDelay.append(el("h3", null, "Delay by book"));
-    const delayWrap = el("div", "table-wrap");
-    delayWrap.append(delayTable);
-    byDelay.append(delayWrap);
-    const largest = el("div", "miss-block");
-    largest.append(el("h3", null, "Largest recommended stakes"));
-    const previewWrap = el("div", "table-wrap");
-    previewWrap.append(previewTable.table);
-    largest.append(previewWrap);
-    if (previewRows.length > preview.length) {
-      const more = el(
-        "button",
-        "more",
-        `Show all ${previewRows.length.toLocaleString()} in the log`,
-      );
-      more.type = "button";
-      more.addEventListener("click", () => {
-        state.reason = "odds_not_better";
-        state.logLimit = PAGE;
-        render();
-        document.querySelector("#log")?.scrollIntoView({ block: "start" });
-      });
-      largest.append(more);
-    }
-    root.append(byBook, byDelay, largest);
-    els.oddsRoot.replaceChildren(root);
-  }
-
-  function renderLog(slice) {
-    const rows = (state.reason ? slice.filter((row) => row.reason === state.reason) : slice)
-      .slice()
-      .sort((a, b) => String(b.recordedAt).localeCompare(String(a.recordedAt)) || (Number(b.id) || 0) - (Number(a.id) || 0));
-    if (!rows.length) {
-      els.logRoot.replaceChildren(el("p", "muted", "No skips in this slice."));
-      els.logMeta.textContent = "0 skips";
-      return;
-    }
-    const shown = rows.slice(0, state.logLimit);
-    const { table, body } = headedTable("bets", SKIP_COLUMNS);
-    for (const row of shown) appendSkipRow(body, row, true);
-    const fragment = document.createDocumentFragment();
-    const wrap = el("div", "table-wrap");
-    wrap.append(table);
-    fragment.append(wrap);
-    if (shown.length < rows.length) {
-      const more = el(
-        "button",
-        "more",
-        `Show more (${shown.length.toLocaleString()} of ${rows.length.toLocaleString()})`,
-      );
-      more.type = "button";
-      more.addEventListener("click", () => {
-        state.logLimit += PAGE;
-        render();
-      });
-      fragment.append(more);
-    }
-    els.logRoot.replaceChildren(fragment);
-    const label = state.reason ? reasonInfo(state.reason).label : "Skips";
-    els.logMeta.textContent = `${label} · ${rows.length.toLocaleString()} ${rows.length === 1 ? "skip" : "skips"}`;
-  }
-
-  function renderKpis(slice) {
-    const stake = stakeSum(slice);
+  function renderStats(rows) {
+    const all = summarize(rows);
+    const first = formatKey(rows.reduce((min, row) => (row.day < min ? row.day : min), rows[0].day), { month: "short", day: "numeric" });
     const cards = [
-      kpi("Skips", slice.length.toLocaleString(), state.scope === "edge" ? "missed edge" : "intentional"),
-      kpi("Recommended", money(stake), "Discord's recommended dollars"),
-      kpi("Avg EV", points(weightedEv(slice)), "stake-weighted"),
+      statCard(
+        state.onPurpose ? "Skipped on Purpose" : "Missed",
+        stat("Bets", all.count.toLocaleString(), `since ${first}`),
+        stat("Stake", dollars(all.stake), "recommended"),
+        stat("Avg EV", points(all.ev), "by stake"),
+      ),
     ];
-    if (state.scope === "edge") {
-      const moved = slice.filter((row) => row.reason === "odds_not_better");
-      const movedStake = stakeSum(moved);
-      const delay = weightedMedian(moved.map((row) => ({ value: row.delaySec, weight: stakeOf(row) })));
-      const unpriced = moved.filter((row) => !hasPrice(row)).length;
+    if (state.onPurpose) {
+      const top = [...groupBy(rows, "reason")].map(([code, items]) => ({ code, ...summarize(items) }));
+      top.sort((a, b) => b.stake - a.stake || a.code.localeCompare(b.code));
+      cards.push(statCard("Top Reasons", ...top.slice(0, 3).map((item) => stat(reasonOf(item.code).name, dollars(item.stake), count(item.count, "bet")))));
+    } else {
+      const worse = rows.filter((row) => row.reason === WORSE);
+      const { stake } = summarize(worse);
       cards.push(
-        kpi(
-          "Odds not better",
-          moved.length.toLocaleString(),
-          moved.length ? `${money(movedStake)} · ${stake ? ratio(movedStake / stake) : "—"} of stake` : "none in this slice",
+        statCard(
+          SECTIONS.odds,
+          stat("Bets", worse.length.toLocaleString(), `of ${rows.length.toLocaleString()} missed`),
+          stat("Stake", dollars(stake), all.stake ? `${ratio(stake / all.stake)} of missed` : ""),
+          stat("Delay", formatDelay(middle(worse, (row) => row.delay)), "median"),
         ),
       );
-      cards.push(kpi("Median delay", formatDelay(delay), "odds not better, stake-weighted"));
-      cards.push(kpi("No book price", unpriced.toLocaleString(), "odds not better"));
-    } else {
-      const groups = new Map();
-      for (const row of slice) {
-        if (!groups.has(row.reason)) groups.set(row.reason, []);
-        groups.get(row.reason).push(row);
-      }
-      const top = [...groups.entries()]
-        .map(([reason, items]) => ({ reason, items, stake: stakeSum(items) }))
-        .sort((a, b) => b.stake - a.stake || a.reason.localeCompare(b.reason))
-        .slice(0, 3);
-      for (const group of top) {
-        cards.push(
-          kpi(
-            reasonInfo(group.reason).label,
-            money(group.stake),
-            `${group.items.length.toLocaleString()} skip${group.items.length === 1 ? "" : "s"}`,
-          ),
-        );
-      }
     }
-    els.kpis.replaceChildren(...cards);
+    els.stats.replaceChildren(...cards);
   }
 
-  function renderSnapshot() {
-    if (state.error) {
-      els.snapshot.textContent = "Missed bets unavailable";
-      return;
+  /* Reasons */
+
+  function stakeCell(rows) {
+    const cell = el("td");
+    if (!rows.length) {
+      cell.append(el("span", "flat", "—"));
+      return cell;
     }
-    if (!state.rows.length) {
-      els.snapshot.textContent = "No missed bets yet";
-      return;
-    }
-    const times = state.rows.map((row) => row.recordedAt).filter(Boolean).sort();
-    const first = times.length ? formatWhen(times[0]) : "";
-    const last = times.length ? formatWhen(times[times.length - 1]) : "";
-    const span = first && last && first !== last ? `${first} – ${last}` : first || "no timestamp";
-    els.snapshot.textContent = `${state.rows.length.toLocaleString()} skips · ${span}`;
+    cell.append(el("strong", null, money(summarize(rows).stake)), el("span", "sub", count(rows.length, "bet")));
+    return cell;
   }
 
-  function renderEmpty() {
-    if (state.error) {
-      els.emptyTitle.textContent = "Missed bets unavailable";
-      els.emptyCopy.textContent = "Could not load skipped wagers from Supabase.";
-      return;
-    }
-    if (!state.rows.length) {
-      els.emptyTitle.textContent = "No missed bets yet";
-      els.emptyCopy.textContent =
-        "Rows show up in batches about every five minutes, starting when the current bot process came up. recorded_at is when the wager was skipped.";
-      return;
-    }
-    els.emptyTitle.textContent = "No skips in this slice";
-    els.emptyCopy.textContent =
-      state.scope === "intentional"
-        ? "No intentional skips match these filters."
-        : "No missed-edge skips match these filters.";
+  // With one book there is nothing to total.
+  function columnsFor(rows) {
+    const books = booksIn(rows);
+    return books.length > 1 ? ["total", ...books] : books;
   }
 
-  function updateScopeTabs() {
-    for (const tab of els.scope.querySelectorAll("[data-scope]")) {
-      tab.setAttribute("aria-selected", tab.dataset.scope === state.scope ? "true" : "false");
-    }
+  function stakeCells(rows, columns) {
+    return columns.map((column) => stakeCell(column === "total" ? rows : rows.filter((row) => row.book === column)));
   }
 
-  function writeUrl() {
-    const params = new URLSearchParams();
-    if (state.book) params.set("book", state.book);
-    if (state.market) params.set("market", state.market);
-    if (state.from) params.set("from", state.from);
-    if (state.to) params.set("to", state.to);
-    if (state.scope === "intentional") params.set("skips", "intentional");
-    if (state.reason) params.set("reason", state.reason);
-    const query = params.toString();
-    const next = `${location.pathname}${query ? `?${query}` : ""}`;
-    const current = `${location.pathname}${location.search}`;
-    if (current !== next) history.replaceState(null, "", next);
+  function renderReasons(rows) {
+    const columns = columnsFor(rows);
+    if (state.sort.key !== "label" && !columns.includes(state.sort.key)) state.sort = { key: columns[0], dir: state.sort.dir };
+    const { key, dir } = state.sort;
+    const sign = dir === "asc" ? 1 : -1;
+    const stakeIn = (items) => summarize(key === "total" ? items : items.filter((row) => row.book === key)).stake;
+    const groups = [...groupBy(rows, "reason")].map(([code, items]) => ({
+      code,
+      items,
+      ...reasonOf(code),
+      sorted: key === "label" ? 0 : stakeIn(items),
+      total: summarize(items).stake,
+    }));
+    groups.sort((a, b) => {
+      if (key === "label") return a.name.localeCompare(b.name) * sign;
+      return (a.sorted - b.sorted) * sign || b.total - a.total || a.order - b.order;
+    });
+    const onSort = (sort) => {
+      state.sort = sort;
+      renderReasons(filteredRows());
+    };
+    const body = groups.map(({ code, name, meaning, items }) => {
+      const label = document.createDocumentFragment();
+      const button = pressable("row-link", null, () => showReason(code), name);
+      label.append(button, el("span", "sub meaning", meaning));
+      const tr = tableRow(label, stakeCells(items, columns));
+      tr.className = "opens";
+      tr.addEventListener("click", (event) => event.target === button || showReason(code));
+      return tr;
+    });
+    const head = columns.map((column) => sortHeader(state.sort, column, column === "total" ? "Total" : column, "Stake", onSort));
+    const heads = [sortHeader(state.sort, "label", "Reason", "", onSort), ...head];
+    redraw(els.reasons, [tableCard(heads, body, tableRow("All Reasons", stakeCells(rows, columns)))]);
+  }
+
+  function showReason(code) {
+    Object.assign(state, { reason: code, market: "", limit: PAGE });
+    showSection("bets");
+    if (els.lists.getBoundingClientRect().top < 0) els.lists.scrollIntoView();
+  }
+
+  /* Odds not better */
+
+  function plainHeads(names) {
+    return names.map(([name, sub]) => {
+      const th = el("th", null, name);
+      th.append(el("span", "sub", sub));
+      return th;
+    });
+  }
+
+  function part(title, ...nodes) {
+    const box = el("section", "part");
+    box.append(el("h3", null, title), ...nodes);
+    return box;
+  }
+
+  function renderOdds(rows) {
+    const worse = rows.filter((row) => row.reason === WORSE);
+    const columns = columnsFor(worse);
+    const cell = (value, className) => {
+      const td = el("td");
+      td.append(el("strong", className, value));
+      return td;
+    };
+    const line = (label, items) => {
+      const gap = middle(items, (row) => row.gap);
+      const priced = items.filter((row) => row.odds != null).length;
+      return tableRow(label, [
+        ...stakeCells(items, ["total"]),
+        cell(formatDelay(middle(items, (row) => row.delay))),
+        cell(formatGap(gap), gapTone(gap)),
+        cell(`${priced.toLocaleString()} of ${items.length.toLocaleString()}`),
+      ]);
+    };
+    const byBook = tableCard(
+      plainHeads([["Book", ""], ["Stake", "Bets"], ["Median Delay", "By Stake"], ["Median Price", "Against Discord"], ["Had a Price", "Bets"]]),
+      booksIn(worse).map((book) => line(book, worse.filter((row) => row.book === book))),
+      columns.length > 1 ? line("All Books", worse) : null,
+    );
+
+    const steps = DELAYS.map(([label, from, to]) => [label, worse.filter((row) => row.delay != null && row.delay >= from && row.delay < to)]);
+    steps.push(["No Alert Time", worse.filter((row) => row.delay == null)]);
+    const byDelay = tableCard(
+      plainHeads([["Delay", ""], ...columns.map((column) => [column === "total" ? "Total" : column, "Stake"])]),
+      steps.filter(([, items]) => items.length).map(([label, items]) => tableRow(label, stakeCells(items, columns))),
+    );
+
+    const biggest = worse.slice().sort((a, b) => b.stake - a.stake || (b.delay || 0) - (a.delay || 0));
+    const list = el("ul", "card");
+    list.append(...biggest.slice(0, BIGGEST).map((row) => missNode(row, true)));
+    const parts = [part("By Book", byBook), part("By Delay", byDelay), part("Biggest Bets", list)];
+    if (biggest.length > BIGGEST) {
+      const more = el("div", "more");
+      more.append(pressable("button", null, () => showReason(WORSE), `Show All ${biggest.length.toLocaleString()} Bets`));
+      parts.push(more);
+    }
+    redraw(els.odds, parts);
+  }
+
+  /* Bets, newest first, grouped by day */
+
+  function missNode(row, dated) {
+    const node = el("li", "pick missed");
+    const what = el("div", "what");
+    const name = el("strong", null, row.bet || "—");
+    name.append(" ", el("span", "market", row.market || "—"));
+    const [month, day, year] = row.played.split("/");
+    const played = year ? `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}` : "";
+    const later = played && played !== row.day ? ` · Plays ${formatKey(played, { month: "short", day: "numeric" })}` : "";
+    what.append(name, el("span", null, `${row.matchup || "—"}${later}`));
+
+    const where = el("div", "where");
+    const { league, tournament } = row;
+    const line = el("span", "sub", tournament && tournament.toLowerCase() !== league.toLowerCase() ? `${tournament}, ${league}` : league);
+    const date = dateOf(row.recorded_at);
+    if (date) {
+      const time = el("time", null, (dated ? whenFormat : timeFormat).format(date));
+      time.dateTime = row.recorded_at;
+      time.title = stampFormat.format(date);
+      line.append(" · ", time);
+    }
+    where.append(el("strong", null, row.book), line);
+
+    const why = el("div", "why");
+    const { name: reason, meaning } = reasonOf(row.reason);
+    const detail = el("span", null, row.why);
+    detail.title = row.detail;
+    why.title = meaning;
+    why.append(el("strong", null, reason), detail);
+
+    const stake = el("div", "stake");
+    const delay = el("span", "sub", row.delay == null ? "no alert time" : `${formatDelay(row.delay)} delay`);
+    const alerted = dateOf(row.alerted_at);
+    if (alerted) delay.title = `Alert at ${stampFormat.format(alerted)}`;
+    stake.append(el("strong", null, row.stake ? money(row.stake) : "—"), delay);
+
+    const odds = oddsNode(row);
+    if (row.gap != null) odds.title = Math.abs(row.gap) < 0.05 ? "Same price as Discord" : `${formatGap(row.gap)} than Discord`;
+    node.append(what, where, why, stake, odds, evNode(row.ev));
+    return node;
+  }
+
+  function listChange(values) {
+    Object.assign(state, values, { limit: PAGE });
+    renderBets(filteredRows());
+    writeUrl();
+  }
+
+  function renderBets(rows) {
+    const query = state.market.trim().toLowerCase();
+    const codes = [...groupBy(rows, "reason").keys()].sort((a, b) => reasonOf(a).name.localeCompare(reasonOf(b).name));
+    if (state.reason && !codes.includes(state.reason)) state.reason = "";
+    els.reason.replaceChildren(new Option("All Reasons", ""), ...codes.map((code) => new Option(reasonOf(code).name, code)));
+    els.reason.value = state.reason;
+    if (els.market.value !== state.market) els.market.value = state.market;
+    els.reason.closest(".field").classList.toggle("on", Boolean(state.reason));
+    els.market.closest(".field").classList.toggle("on", Boolean(query));
+
+    const listed = rows.filter((row) => {
+      if (state.reason && row.reason !== state.reason) return false;
+      return !query || `${row.tournament} ${row.matchup} ${row.market} ${row.bet} ${row.detail} ${row.why}`.toLowerCase().includes(query);
+    });
+    els.found.hidden = !(query || state.reason) || !listed.length;
+    if (!els.found.hidden) {
+      const { stake, ev } = summarize(listed);
+      const meaning = state.reason ? `${reasonOf(state.reason).meaning} ` : "";
+      els.found.replaceChildren(meaning, el("strong", null, count(listed.length, "bet")), ` · ${money(stake)} recommended · ${points(ev)} avg EV`);
+    }
+    if (!listed.length) {
+      const clear = pressable("button", null, () => listChange({ market: "", reason: "" }), "Clear Search");
+      els["bets-root"].replaceChildren(message("No Bets Found", `Nothing here matches “${state.market.trim()}”.`, clear));
+      return;
+    }
+    listed.sort((a, b) => (a.recorded_at < b.recorded_at ? 1 : a.recorded_at > b.recorded_at ? -1 : b.id - a.id));
+    const onMore = () => {
+      state.limit += PAGE;
+      renderBets(filteredRows());
+    };
+    redraw(els["bets-root"], dayList(listed, state.limit, (row) => missNode(row), onMore));
+  }
+
+  /* The page */
+
+  // Reasons, the bets and the odds share one place, so none is buried below the others.
+  function renderSection(rows) {
+    const some = rows.some((row) => row.reason === WORSE);
+    if (state.section === "odds" && !some) state.section = "reasons";
+    const names = Object.keys(SECTIONS).filter((name) => name !== "odds" || some);
+    redraw(els.section, names.map((name) => pressable("", state.section === name, () => showSection(name), SECTIONS[name])));
+    for (const name of Object.keys(SECTIONS)) els[name].hidden = state.section !== name;
+    els["bets-tools"].hidden = state.section !== "bets";
+    ({ reasons: renderReasons, bets: renderBets, odds: renderOdds })[state.section](rows);
+  }
+
+  function showSection(section) {
+    state.section = section;
+    renderSection(filteredRows());
+    writeUrl();
   }
 
   function render() {
-    hideTip();
-    els.note.textContent = noteFor(state.scope);
-    els.banner.hidden = !state.error;
-    if (state.error) els.banner.textContent = "Could not load missed bets from Supabase.";
-    updateScopeTabs();
-    renderSnapshot();
-    const slice = state.error ? [] : sliceRows();
-    if (state.reason && !slice.some((row) => row.reason === state.reason)) state.reason = "";
-    const showData = slice.length > 0;
-    els.filters.hidden = state.error || !state.rows.length;
-    els.kpis.hidden = !showData;
-    els.reasonPanel.hidden = !showData;
-    els.log.hidden = !showData;
-    els.empty.hidden = showData;
-    writeUrl();
-    if (!showData) {
-      els.oddsPanel.hidden = true;
-      els.clearReason.hidden = true;
-      renderEmpty();
-      return;
+    const rows = filteredRows();
+    renderScope();
+    showFilters(els, state);
+    els.none.hidden = rows.length > 0;
+    els.stats.hidden = els.lists.hidden = !rows.length;
+    if (rows.length) {
+      renderStats(rows);
+      renderSection(rows);
+    } else {
+      els.none.replaceChildren(message("No Bets Match", "Try fewer filters.", pressable("button", null, clearFilters, "Clear Filters")));
     }
-    renderBooks(state.rows);
-    renderKpis(slice);
-    renderReasons(slice);
-    renderOdds(slice);
-    renderLog(slice);
+    writeUrl();
+  }
+
+  function sectionFromHash() {
+    return Object.keys(SECTIONS).find((name) => location.hash === `#${name}`);
   }
 
   function readUrl() {
     const params = new URLSearchParams(location.search);
-    state.book = params.get("book") || "";
-    state.market = params.get("market") || "";
-    state.from = params.get("from") || "";
-    state.to = params.get("to") || "";
-    state.scope = params.get("skips") === "intentional" ? "intentional" : "edge";
-    state.reason = params.get("reason") || "";
+    for (const key of ["book", "market", "from", "to", "reason"]) state[key] = params.get(key) || "";
+    state.league = resolveLeagueParam(state.rows, params.get("league") || "");
+    state.onPurpose = params.get("skips") === "intentional";
+    state.section = sectionFromHash() || (state.reason || state.market ? "bets" : "reasons");
   }
 
-  function syncControls() {
-    els.market.value = state.market;
-    els.from.value = state.from;
-    els.to.value = state.to;
+  function writeUrl() {
+    const params = new URLSearchParams();
+    for (const key of FILTERS) if (state[key]) params.set(key, state[key]);
+    if (state.onPurpose) params.set("skips", "intentional");
+    if (state.section === "bets") for (const key of ["reason", "market"]) if (state[key]) params.set(key, state[key]);
+    const query = params.toString();
+    const next = `${location.pathname}${query ? `?${query}` : ""}${state.section === "reasons" ? "" : `#${state.section}`}`;
+    if (`${location.pathname}${location.search}${location.hash}` !== next) history.replaceState(null, "", next);
   }
-
-  async function loadMisses() {
-    const rows = [];
-    let offset = 0;
-    while (true) {
-      const response = await fetch(
-        `${SUPABASE_URL}/rest/v1/dashboard_missed_bets?select=${SELECT}&order=id.asc`,
-        {
-          cache: "no-store",
-          headers: {
-            apikey: SUPABASE_KEY,
-            Authorization: `Bearer ${SUPABASE_KEY}`,
-            Range: `${offset}-${offset + FETCH_PAGE - 1}`,
-          },
-        },
-      );
-      if (!response.ok) throw new Error(String(response.status));
-      const page = await response.json();
-      if (!Array.isArray(page)) throw new Error("unexpected response");
-      for (const row of page) rows.push(toRow(row));
-      if (page.length < FETCH_PAGE) return rows;
-      offset += FETCH_PAGE;
-    }
-  }
-
-  function resetSlice() {
-    state.book = "";
-    state.market = "";
-    state.from = "";
-    state.to = "";
-    state.reason = "";
-    state.logLimit = PAGE;
-    syncControls();
-    render();
-  }
-
-  els.market.addEventListener("input", () => {
-    state.market = els.market.value;
-    state.logLimit = PAGE;
-    render();
-  });
-  els.from.addEventListener("change", () => {
-    state.from = els.from.value;
-    state.logLimit = PAGE;
-    render();
-  });
-  els.to.addEventListener("change", () => {
-    state.to = els.to.value;
-    state.logLimit = PAGE;
-    render();
-  });
-  els.clear.addEventListener("click", resetSlice);
-  els.clearReason.addEventListener("click", () => {
-    state.reason = "";
-    state.logLimit = PAGE;
-    render();
-  });
-  els.scope.addEventListener("click", (event) => {
-    const node = event.target && event.target.nodeType === 1 ? event.target : event.target && event.target.parentElement;
-    const tab = node && node.closest ? node.closest("[data-scope]") : null;
-    if (!tab || tab.dataset.scope === state.scope) return;
-    state.scope = tab.dataset.scope;
-    state.reason = "";
-    state.logLimit = PAGE;
-    render();
-  });
-
-  function hoverTarget(event) {
-    const node = event.target && event.target.nodeType === 1 ? event.target : event.target && event.target.parentElement;
-    return node && node.closest ? node.closest(".date-hover") : null;
-  }
-
-  const page = document.querySelector(".page");
-  page.addEventListener("mouseover", (event) => {
-    const target = hoverTarget(event);
-    if (target) placeTip(target.dataset.stamp, target);
-  });
-  page.addEventListener("mouseout", (event) => {
-    const target = hoverTarget(event);
-    if (!target) return;
-    if (event.relatedTarget && target.contains(event.relatedTarget)) return;
-    hideTip();
-  });
-  page.addEventListener("focusin", (event) => {
-    const target = hoverTarget(event);
-    if (target) placeTip(target.dataset.stamp, target);
-  });
-  page.addEventListener("focusout", (event) => {
-    const target = hoverTarget(event);
-    if (!target) return;
-    if (event.relatedTarget && target.contains(event.relatedTarget)) return;
-    hideTip();
-  });
-  document.addEventListener("scroll", hideTip, true);
 
   async function init() {
-    readUrl();
-    syncControls();
     try {
-      state.rows = await loadMisses();
+      const select = "id,alerted_at,recorded_at,book,reason,detail,tournament,matchup,match_date,market,bet,discord_odds,book_odds,recommended_stake,ev_pct";
+      state.rows = await loadRows("dashboard_missed_bets", select, toMiss);
     } catch (error) {
-      state.error = true;
-      state.rows = [];
+      els.message.replaceChildren(...message("Couldn't Load Missed Bets", "Supabase didn't send them. Refresh the page to try again.").childNodes);
+      return;
     }
-    const days = state.rows.map(dayOf).filter(Boolean).sort();
-    if (days.length) {
-      els.from.min = days[0];
-      els.from.max = days[days.length - 1];
-      els.to.min = days[0];
-      els.to.max = days[days.length - 1];
+    if (!state.rows.length) {
+      els.message.replaceChildren(...message("No Missed Bets Yet", "They show up here within about five minutes of the bot missing one.").childNodes);
+      return;
     }
+    els.updated.textContent = latest(state.rows, "recorded_at", "Latest miss");
+    readUrl();
+    fillFilters(els, state.rows);
+    els.message.hidden = true;
+    els.content.hidden = false;
+    els.scope.hidden = false;
     render();
   }
+
+  for (const key of FILTERS) els[key].addEventListener("change", () => change({ [key]: els[key].value }));
+  els.clear.addEventListener("click", clearFilters);
+  els.market.addEventListener("input", () => listChange({ market: els.market.value }));
+  els.reason.addEventListener("change", () => listChange({ reason: els.reason.value }));
+  window.addEventListener("hashchange", () => showSection(sectionFromHash() || "reasons"));
 
   init();
 })();
