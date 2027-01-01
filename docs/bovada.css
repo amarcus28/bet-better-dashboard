@@ -1,6 +1,5 @@
-/* The Bovada page's own look, tried here before the other pages: Bet Tracker's cards, pills and result circles, and
-   Plotline's type scale, score badges and day-by-day lists. Colors are the ones in styles.css, which this page does
-   not load. */
+/* The Bovada page's look. It matches site.css, which this page does not load: a change to the colors, top bar, cards
+   or pick rows there belongs here too. */
 :root {
   --bg: #f6f4ee;
   --panel: #ffffff;

@@ -16,7 +16,10 @@ this page.
 `bovada.html` shows Bovada parlay boosts, kept apart from the main results. The
 Bovada booster bot copies them from its sheet to the `bovada_picks` table after
 each run, and the page reads the `dashboard_bovada_picks` view. It has its own
-stylesheet, `bovada.css`, because its look is being tried out before the other pages.
+stylesheet, `bovada.css`, in the same look as the other pages.
+
+`missed.html` shows the bets the bot didn't place, and why. It shares its look
+(`site.css`) and most of its code (`shared.js`) with the results page.
 
 Site: https://amarcus28.github.io/bet-better-dashboard/
 
