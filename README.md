@@ -15,7 +15,9 @@ this page.
 
 `bovada.html` shows Bovada parlay boosts, kept apart from the main results. The
 Bovada booster bot copies them from its sheet to the `bovada_picks` table after
-each run, and the page reads the `dashboard_bovada_picks` view. It has its own
+each run, and the page reads the `dashboard_bovada_picks` view. Stakes and results
+entered on the page are saved through the `save_bovada_bet` function, and the bot's
+next run copies them to the sheet. It has its own
 stylesheet, `bovada.css`, in the same look as the other pages.
 
 `missed.html` shows the bets the bot didn't place, and why. It shares its look
