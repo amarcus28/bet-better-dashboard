@@ -99,7 +99,7 @@
   }
 
   function summarize(picks) {
-    const summary = { picks: picks.length, bets: 0, staked: 0, open: 0, won: 0, lost: 0, push: 0, profit: 0, expected: 0, settledStake: 0 };
+    const summary = { picks: picks.length, bets: 0, staked: 0, open: 0, won: 0, lost: 0, push: 0, profit: 0, settledStake: 0 };
     for (const pick of picks) {
       if (!pick.placed) continue;
       summary.bets += 1;
@@ -113,13 +113,9 @@
       else summary.push += 1;
       summary.settledStake += pick.stake;
       summary.profit += pick.profit || 0;
-      summary.expected += pick.stake * ((pick.ev || 0) / 100);
     }
-    const clvs = picks.map((pick) => pick.clv).filter((value) => value != null);
     summary.ev = average(picks.map((pick) => pick.ev).filter((value) => value != null));
-    summary.clv = average(clvs);
-    summary.clvCount = clvs.length;
-    summary.clvPositive = clvs.filter((value) => value > 0).length;
+    summary.clv = average(picks.map((pick) => pick.clv).filter((value) => value != null));
     summary.settled = summary.won + summary.lost + summary.push;
     summary.roi = summary.settledStake ? (summary.profit / summary.settledStake) * 100 : null;
     return summary;
@@ -177,40 +173,32 @@
     return box;
   }
 
-  function statCard(label, ...stats) {
-    const card = el("div", "card");
-    const trio = el("div", "trio");
-    trio.append(...stats);
-    card.append(el("h2", "label", label), trio);
+  function statCard(...stats) {
+    const card = el("div", "card trio");
+    card.append(...stats);
     return card;
   }
 
-  function renderStats(summary) {
+  // Only the bets placed, so the averages describe the same bets as the count beside them.
+  function renderStats(bets) {
+    const summary = summarize(bets);
     const settled = summary.settled > 0;
+    const some = (n, word) => (n ? [`${n.toLocaleString()} ${word}`] : []);
     els.stats.replaceChildren(
       statCard(
-        "Picks",
-        stat("Total", summary.picks.toLocaleString(), "", `${count(summary.bets, "bet")} placed`),
-        stat("Avg EV", percent(summary.ev), "", "when logged"),
-        stat(
-          "Avg CLV",
-          percent(summary.clv),
-          "",
-          ...(summary.clvCount
-            ? [`${percent((summary.clvPositive / summary.clvCount) * 100)} positive`, `of ${count(summary.clvCount, "pick")}`]
-            : ["no later price yet"]),
-        ),
+        stat("Bets", summary.bets.toLocaleString(), "", ...some(summary.open, "open")),
+        stat("Avg EV", percent(summary.ev)),
+        stat("Avg CLV", percent(summary.clv)),
       ),
       statCard(
-        "Bets Placed",
         stat(
           "Profit",
           settled ? money(summary.profit, true) : "—",
           settled ? tone(summary.profit) : "flat",
-          ...(settled ? [`${percent(summary.roi)} ROI`, `${money(summary.expected, true)} expected`] : ["nothing settled"]),
+          ...(settled ? [`${percent(summary.roi)} ROI`] : []),
         ),
-        stat("Record", settled ? `${summary.won}–${summary.lost}` : "—", "", summary.push ? `${summary.push} push` : "won–lost"),
-        stat("Staked", money(summary.staked), "", `${summary.open.toLocaleString()} open`),
+        stat("Record", settled ? `${summary.won}–${summary.lost}` : "—", "", ...some(summary.push, "push")),
+        stat("Staked", money(summary.staked)),
       ),
     );
   }
@@ -354,7 +342,7 @@
     const picks = scope.filter((pick) => !state.sport || pick.sport === state.sport);
     renderScope();
     renderSportPills(scope);
-    renderStats(summarize(picks));
+    renderStats(picks.filter((pick) => pick.placed));
     renderSports(scope);
     renderLog(picks);
     writeUrl();
