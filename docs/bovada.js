@@ -1,14 +1,22 @@
 (() => {
-  const PAGE = 60;
+  const PAGE = 30;
   const FETCH_PAGE = 1000;
   const SUPABASE_URL = "https://pygnirbppsekiwzwtdvj.supabase.co";
   const SUPABASE_KEY = "sb_publishable_uYrKVr0Ex6Ttva21StRkDA_wthWhuzs";
-  const SELECT = "run_date,sport,parlay_bet,bovada_odds,fair_odds,ev_pct,stake,outcome,profit,closing_fair_odds,clv_pct,synced_at";
+  const HEADERS = { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` };
+  const SELECT = "pick_key,run_date,sport,parlay_bet,bovada_odds,fair_odds,ev_pct,stake,outcome,profit,closing_fair_odds,clv_pct,synced_at";
   const SETTLED = new Set(["won", "lost", "push", "void"]);
-  const state = { picks: [], sport: "", placed: false, limit: PAGE };
-
+  // Supabase refuses a stake or result on an older pick, or a bigger stake.
+  const EDIT_DAYS = 7;
+  const MAX_STAKE = 1000;
+  const STALE_MS = 5 * 60 * 1000;
+  const state = { picks: [], sport: "", all: false, limit: PAGE, bankroll: readBankroll(), bankrollOpen: false, loaded: 0 };
+  // What a bet cell says under it, and an amount that hasn't saved, by pick.
+  const notes = new Map();
+  let drawing = false;
+  let saving = Promise.resolve();
   const els = Object.fromEntries(
-    ["updated", "scope", "message", "content", "sports", "stats", "log-count", "log-root", "sport-root"].map((id) => [
+    ["updated", "message", "content", "today-root", "bankroll-today", "bankroll-foot", "scope", "sports", "stats", "log-title", "log-root", "sport-root"].map((id) => [
       id,
       document.getElementById(id),
     ]),
@@ -22,6 +30,24 @@
     hour: "numeric",
     minute: "2-digit",
   });
+
+  // Kept in this browser only. Anyone can open this page, so the bankroll is never sent or published.
+  function readBankroll() {
+    try {
+      return Number(localStorage.getItem("bovada-bankroll")) || 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  function saveBankroll(value) {
+    state.bankroll = value;
+    try {
+      localStorage.setItem("bovada-bankroll", String(value));
+    } catch {
+      // Storage is blocked: it still works until the page closes.
+    }
+  }
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -53,12 +79,16 @@
     return value > 0 ? "pos" : "neg";
   }
 
-  function count(value, noun) {
-    return `${value.toLocaleString()} ${noun}${value === 1 ? "" : "s"}`;
+  // Today in New York, as YYYY-MM-DD, moved by a number of days.
+  function dayFromToday(offset) {
+    const today = new Date(`${new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" })}T00:00:00Z`);
+    today.setUTCDate(today.getUTCDate() + offset);
+    return today.toISOString().slice(0, 10);
   }
 
   // run_date is a calendar day with no time, so it is read and shown in UTC and never shifts.
   function formatDay(iso) {
+    if (iso === dayFromToday(0)) return "Today";
     const date = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);
     if (Number.isNaN(date.getTime())) return "No Date";
     const year = date.getUTCFullYear() === new Date().getFullYear() ? undefined : "numeric";
@@ -76,6 +106,7 @@
     const stake = num(row.stake);
     const outcome = String(row.outcome || "").toLowerCase();
     return {
+      key: row.pick_key,
       day: row.run_date || "",
       sport: row.sport || "—",
       boost: row.parlay_bet || "—",
@@ -91,6 +122,13 @@
       profit: num(row.profit),
       synced: row.synced_at || "",
     };
+  }
+
+  // A quarter of the Kelly stake, the same as the bot's: the edge over the profit per dollar, times the bankroll.
+  function suggestedStake(pick) {
+    if (!state.bankroll || !pick.odds || !(pick.ev > 0)) return null;
+    const perDollar = pick.odds > 0 ? pick.odds / 100 : -100 / pick.odds;
+    return Math.round((state.bankroll * pick.ev) / 4 / perDollar) / 100;
   }
 
   function average(values) {
@@ -121,10 +159,6 @@
     return summary;
   }
 
-  function inScope() {
-    return state.picks.filter((pick) => !state.placed || pick.placed);
-  }
-
   function pickSport(sport) {
     state.sport = state.sport === sport ? "" : sport;
     state.limit = PAGE;
@@ -148,20 +182,53 @@
   }
 
   function renderScope() {
-    const option = (label, placed) =>
-      pressable("", state.placed === placed, () => {
-        state.placed = placed;
+    const option = (label, all) =>
+      pressable("", state.all === all, () => {
+        state.all = all;
         state.limit = PAGE;
         render();
       }, label);
-    redraw(els.scope, [option("All Picks", false), option("Bets Placed", true)]);
+    redraw(els.scope, [option("Bets Placed", false), option("All Picks", true)]);
+  }
+
+  // Set once and then out of the way: it asks beside today's picks, and after that it sits at the bottom.
+  function renderBankroll() {
+    const [root, other] = state.bankroll ? [els["bankroll-foot"], els["bankroll-today"]] : [els["bankroll-today"], els["bankroll-foot"]];
+    other.replaceChildren();
+    const toggle = (open) => () => {
+      state.bankrollOpen = open;
+      renderBankroll();
+    };
+    if (!state.bankrollOpen) {
+      const text = state.bankroll ? `Bankroll ${money(state.bankroll).replace(".00", "")}` : "Set Bankroll for Suggested Bets";
+      root.replaceChildren(pressable("link", null, toggle(true), text));
+      return;
+    }
+    const form = el("form", "bankroll");
+    const label = el("label", "amount", "$");
+    const input = el("input");
+    input.inputMode = "decimal";
+    input.autocomplete = "off";
+    input.placeholder = "Bankroll";
+    input.setAttribute("aria-label", "Bankroll, kept on this device");
+    input.value = state.bankroll || "";
+    label.append(input);
+    form.append(label, el("button", "button primary", "Save"));
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      saveBankroll(Math.max(0, Number(input.value.replace(/[$,\s]/g, "")) || 0));
+      state.bankrollOpen = false;
+      render();
+    });
+    root.replaceChildren(form);
+    input.select();
   }
 
   function renderSportPills(picks) {
-    const sports = [...new Set(state.picks.map((pick) => pick.sport))];
     const size = (sport) => picks.filter((pick) => pick.sport === sport).length;
-    const total = (sport) => state.picks.filter((pick) => pick.sport === sport).length;
-    sports.sort((a, b) => total(b) - total(a) || a.localeCompare(b));
+    const sports = [...new Set(picks.map((pick) => pick.sport))];
+    if (state.sport && !sports.includes(state.sport)) sports.push(state.sport);
+    sports.sort((a, b) => size(b) - size(a) || a.localeCompare(b));
     const pill = (sport, label, n) =>
       pressable("pill", state.sport === sport, () => pickSport(sport), label, el("span", "n", n.toLocaleString()));
     redraw(els.sports, [pill("", "All Sports", picks.length), ...sports.map((sport) => pill(sport, sport, size(sport)))]);
@@ -241,75 +308,157 @@
     redraw(els["sport-root"], [table]);
   }
 
-  const RESULTS = { won: ["W", "Won"], lost: ["L", "Lost"], push: ["P", "Push"], void: ["V", "Void"] };
+  const RESULTS = { won: "Won", lost: "Lost", push: "Push", void: "Void" };
 
-  function betNode(pick) {
+  // Saves only what changed, so a page left open can't undo a grade it hasn't seen. One at a time, so the last
+  // reload always has every save.
+  function save(pick, change, draft) {
+    saving = saving.then(async () => {
+      try {
+        const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/save_bovada_bet`, {
+          method: "POST",
+          headers: { ...HEADERS, "Content-Type": "application/json" },
+          body: JSON.stringify({ p_pick_key: pick.key, ...change }),
+        });
+        if (!response.ok) throw new Error(String(response.status));
+        state.picks = await loadPicks();
+        if (change.p_stake === 0) notes.delete(pick.key);
+        else notes.set(pick.key, { text: "Saved" });
+      } catch {
+        notes.set(pick.key, { text: "Didn't save. Try again.", bad: true, draft });
+      }
+      render();
+    });
+  }
+
+  // Works like a sheet cell: type an amount and leave it to save, or clear it to remove the bet.
+  function betCell(pick, place) {
     const box = el("div", "bet");
-    const [letter, word] = (pick.settled && RESULTS[pick.outcome]) || ["", "Open"];
-    const mark = el("span", `result ${pick.settled ? (pick.outcome === "void" ? "push" : pick.outcome) : ""}`, letter || "–");
-    mark.setAttribute("role", "img");
-    mark.setAttribute("aria-label", word);
-    mark.title = word;
-    const text = el("div");
-    text.append(
-      pick.settled ? el("strong", tone(pick.profit), money(pick.profit, true)) : el("strong", null, "Open"),
-      el("span", "sub", `${money(pick.stake)} bet`),
-    );
-    box.append(mark, text);
+    const label = el("label", "amount", "$");
+    const input = el("input");
+    const note = el("span", "sub");
+    const say = (text, bad) => {
+      note.textContent = text;
+      note.className = bad ? "sub neg" : "sub";
+    };
+    const current = notes.get(pick.key);
+    const stake = suggestedStake(pick);
+    const saved = pick.placed ? pick.stake.toFixed(2) : "";
+    input.id = `bet-${place}-${pick.key}`;
+    input.inputMode = "decimal";
+    input.autocomplete = "off";
+    input.setAttribute("aria-label", `Bet on ${pick.boost}`);
+    input.value = current?.draft ?? saved;
+    say(current?.text ?? (!pick.placed && stake ? `Suggested ${money(stake)}` : ""), current?.bad);
+    note.setAttribute("role", "status");
+
+    input.addEventListener("focus", () => input.select());
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") input.value = saved;
+      if (event.key === "Enter" || event.key === "Escape") input.blur();
+    });
+    input.addEventListener("blur", () => {
+      if (drawing) return;
+      const amount = Math.round(Number(input.value.replace(/[$,\s]/g, "")) * 100) / 100;
+      if (!(amount >= 0 && amount <= MAX_STAKE)) {
+        notes.set(pick.key, { text: `Enter up to ${money(MAX_STAKE).replace(".00", "")}`, bad: true, draft: input.value });
+        say(notes.get(pick.key).text, true);
+        return;
+      }
+      if (amount === (pick.placed ? pick.stake : 0)) {
+        if (notes.get(pick.key)?.bad) {
+          notes.delete(pick.key);
+          say("");
+        }
+        input.value = saved;
+        return;
+      }
+      say("Saving…");
+      save(pick, { p_stake: amount }, input.value);
+    });
+    label.append(input);
+    box.append(label, note);
     return box;
   }
 
-  function pickNode(pick) {
+  function resultCell(pick, place) {
+    const select = el("select", `result ${pick.outcome}`);
+    select.id = `result-${place}-${pick.key}`;
+    select.setAttribute("aria-label", `Result of ${pick.boost}`);
+    for (const [value, word] of [["", "Open"], ["won", "Won"], ["lost", "Lost"], ["push", "Push"]]) {
+      select.append(new Option(word, value, false, pick.outcome === value));
+    }
+    select.addEventListener("change", () => save(pick, { p_outcome: select.value }));
+    return select;
+  }
+
+  // A label over each number on a phone; on a computer the column heads name them.
+  function column(name, value, className) {
+    const box = el("div", `col ${className || ""}`);
+    box.append(el("span", "name", name), value);
+    return box;
+  }
+
+  function pickNode(pick, place) {
     const row = el("li", "pick");
-    const ev = el("div", `ev ${pick.ev >= 15 ? "high" : pick.ev >= 8 ? "mid" : ""}`);
-    ev.title = "EV";
-    ev.append(el("span", "sr", "EV "), percent(pick.ev));
+    const editable = pick.day >= dayFromToday(-EDIT_DAYS);
     const what = el("div", "what");
     what.append(
       el("strong", null, pick.boost),
       el("span", null, pick.clv == null ? pick.sport : `${pick.sport} · CLV ${percent(pick.clv)}`),
     );
-    const price = el("div", "odds");
-    price.append(el("strong", null, odds(pick.odds)), el("span", "sub", `Fair ${odds(pick.fair)}`));
-    row.append(what);
-    if (pick.placed) row.append(betNode(pick));
-    row.append(price, ev);
+    row.append(
+      what,
+      column("Odds", el("strong", null, odds(pick.odds))),
+      column("Fair", el("span", null, odds(pick.fair))),
+      column("EV", el("span", `ev ${pick.ev >= 15 ? "high" : pick.ev >= 8 ? "mid" : ""}`, percent(pick.ev))),
+      column("Bet", editable ? betCell(pick, place) : el("span", null, pick.placed ? money(pick.stake) : "—"), "wide"),
+    );
+    if (place === "today") return row;
+    const word = pick.placed ? RESULTS[pick.outcome] || "Open" : "—";
+    row.append(
+      column("Result", editable && pick.placed ? resultCell(pick, place) : el("span", `word ${pick.settled ? pick.outcome : ""}`, word)),
+      column("Profit", pick.settled ? el("strong", tone(pick.profit), money(pick.profit, true)) : el("span", null, "—")),
+    );
     return row;
   }
 
-  function message(title, text, button) {
-    const card = el("div", "card message");
-    card.append(el("h2", null, title), el("p", null, text));
-    if (button) card.append(button);
-    return card;
+  function columnHeads(names) {
+    const row = el("li", "pick heads");
+    row.setAttribute("aria-hidden", "true");
+    row.append(...names.map((name) => el("span", null, name)));
+    return row;
+  }
+
+  function renderToday(picks) {
+    if (!picks.length) {
+      els["today-root"].replaceChildren(el("p", "card none", "No picks yet today."));
+      return;
+    }
+    const list = el("ul", "card rows");
+    list.append(columnHeads(["Parlay", "Odds", "Fair", "EV", "Bet"]), ...picks.map((pick) => pickNode(pick, "today")));
+    els["today-root"].replaceChildren(list);
   }
 
   function renderLog(picks) {
-    els["log-count"].textContent = picks.length.toLocaleString();
+    els["log-title"].textContent = state.all ? "All Picks" : "Bets";
     if (!picks.length) {
-      const clear = pressable("button", null, () => {
-        Object.assign(state, { sport: "", placed: false, limit: PAGE });
-        render();
-      }, "Clear Filters");
-      els["log-root"].replaceChildren(message("No Picks Match", "Try another sport, or all picks.", clear));
+      const none = state.sport ? `No ${state.sport} bets yet.` : "No bets yet.";
+      els["log-root"].replaceChildren(el("p", "card none", none));
       return;
     }
     const days = new Map();
     for (const pick of picks) days.set(pick.day, [...(days.get(pick.day) || []), pick]);
-    const parts = [];
+    const list = el("ul", "card rows full");
+    list.append(columnHeads(["Parlay", "Odds", "Fair", "EV", "Bet", "Result", "Profit"]));
     let shown = 0;
     for (const [day, items] of days) {
-      // Whole days only, so a day's count always matches its list.
+      // Whole days only, so a day is never cut in half.
       if (shown >= state.limit) break;
       shown += items.length;
-      const section = el("section", "day");
-      const head = el("div", "day-head");
-      head.append(el("h3", null, formatDay(day)), el("span", null, count(items.length, "pick")));
-      const list = el("ul", "card");
-      list.append(...items.map(pickNode));
-      section.append(head, list);
-      parts.push(section);
+      list.append(el("li", "day", formatDay(day)), ...items.map((pick) => pickNode(pick, "log")));
     }
+    const parts = [list];
     if (shown < picks.length) {
       const more = el("div", "more");
       more.append(pressable("button", null, () => {
@@ -325,26 +474,46 @@
     const params = new URLSearchParams(location.search);
     const sport = params.get("sport") || "";
     state.sport = state.picks.some((pick) => pick.sport === sport) ? sport : "";
-    state.placed = params.get("placed") === "1";
+    state.all = params.get("all") === "1";
   }
 
   function writeUrl() {
     const params = new URLSearchParams();
     if (state.sport) params.set("sport", state.sport);
-    if (state.placed) params.set("placed", "1");
+    if (state.all) params.set("all", "1");
     const query = params.toString();
     const next = `${location.pathname}${query ? `?${query}` : ""}`;
     if (`${location.pathname}${location.search}` !== next) history.replaceState(null, "", next);
   }
 
+  // A save redraws the rows, and the cell being typed in by then keeps its text and place.
+  function keepCell(draw) {
+    const active = document.activeElement;
+    const { id, value, selectionStart, selectionEnd } = active?.id ? active : {};
+    drawing = true;
+    draw();
+    drawing = false;
+    const cell = id && active !== document.activeElement && document.getElementById(id);
+    if (!cell) return;
+    cell.focus({ preventScroll: true });
+    if (cell.tagName !== "INPUT") return;
+    cell.value = value;
+    cell.setSelectionRange(selectionStart, selectionEnd);
+  }
+
   function render() {
-    const scope = inScope();
-    const picks = scope.filter((pick) => !state.sport || pick.sport === state.sport);
+    const today = dayFromToday(0);
+    const scope = state.picks.filter((pick) => state.all || pick.placed);
+    const bySport = (pick) => !state.sport || pick.sport === state.sport;
+    keepCell(() => {
+      renderToday(state.picks.filter((pick) => pick.day === today));
+      renderLog(scope.filter(bySport));
+    });
+    if (!state.bankrollOpen) renderBankroll();
     renderScope();
     renderSportPills(scope);
-    renderStats(picks.filter((pick) => pick.placed));
-    renderSports(scope);
-    renderLog(picks);
+    renderStats(state.picks.filter((pick) => pick.placed && bySport(pick)));
+    renderSports(state.picks);
     writeUrl();
   }
 
@@ -356,24 +525,42 @@
         `${SUPABASE_URL}/rest/v1/dashboard_bovada_picks?select=${SELECT}&order=run_date.desc,ev_pct.desc.nullslast,pick_key.asc`,
         {
           cache: "no-store",
-          headers: {
-            apikey: SUPABASE_KEY,
-            Authorization: `Bearer ${SUPABASE_KEY}`,
-            Range: `${offset}-${offset + FETCH_PAGE - 1}`,
-          },
+          headers: { ...HEADERS, Range: `${offset}-${offset + FETCH_PAGE - 1}` },
         },
       );
       if (!response.ok) throw new Error(String(response.status));
       const page = await response.json();
       if (!Array.isArray(page)) throw new Error("unexpected response");
       for (const row of page) rows.push(toPick(row));
-      if (page.length < FETCH_PAGE) return rows;
+      if (page.length < FETCH_PAGE) {
+        state.loaded = Date.now();
+        return rows;
+      }
       offset += FETCH_PAGE;
     }
   }
 
   function say(title, text) {
     els.message.replaceChildren(el("h2", null, title), el("p", null, text));
+  }
+
+  function renderUpdated() {
+    els.updated.textContent = formatStamp(state.picks.reduce((max, pick) => (pick.synced > max ? pick.synced : max), ""));
+  }
+
+  // Coming back to a page left open shows the bot's newer picks and grades.
+  async function refresh() {
+    const typing = () => document.activeElement?.matches("input, select");
+    if (document.hidden || typing() || Date.now() - state.loaded < STALE_MS) return;
+    try {
+      const picks = await loadPicks();
+      if (typing()) return;
+      state.picks = picks;
+      renderUpdated();
+      render();
+    } catch {
+      // Keep what's on screen; the next visit tries again.
+    }
   }
 
   async function init() {
@@ -387,12 +574,12 @@
       say("No Picks Yet", "They show up here after the bot's next run.");
       return;
     }
-    els.updated.textContent = formatStamp(state.picks.reduce((max, pick) => (pick.synced > max ? pick.synced : max), ""));
+    renderUpdated();
     els.message.hidden = true;
     els.content.hidden = false;
-    els.scope.hidden = false;
     readUrl();
     render();
+    document.addEventListener("visibilitychange", refresh);
   }
 
   init();
